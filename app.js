@@ -7,13 +7,14 @@ const money=n=>num(n)+' ج.م';
 const hasPrice=p=>typeof p.price==='number'&&isFinite(p.price);
 const priceHtml=p=>hasPrice(p)?`${num(p.price)} <small>ج.م / ${esc(p.unit||'قطعة')}</small>`:'<span class="askpr">السعر عند الطلب</span>';
 const lowStock=p=>typeof p.stock==='number'&&p.stock>0&&p.stock<=3;
+const imgSrc=k=>(window.OMDA_IMG&&window.OMDA_IMG[k])||k;
 const esc=s=>(s||'').toString().replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const byId=id=>DATA.products.find(p=>p.id===id);
 const PAL=[['#0f6f80','#2fa3b5'],['#c2571a','#f2994a'],['#3d6b4f','#6fb086'],['#6a4c93','#a58bd0'],['#b23a48','#e27a85'],['#2f5d8a','#6aa0d6'],['#8a6d1f','#d9b84a']];
 function hue(s){let h=0;for(const c of (s||''))h=(h*31+c.charCodeAt(0))%PAL.length;return PAL[h]}
 function icon(p){const w=(p.company||p.category||p.name||'').trim().split(/\s+/)[0];return esc(w.length>7?w.slice(0,7):w)}
 function ph(p,badge){const [a,b]=hue(p.company||p.category);
-  return `<div class="ph" style="background:linear-gradient(135deg,${a},${b})">${p.image?`<img src="${esc(p.image)}" alt="" loading="lazy">`:`<span class="em">${icon(p)}</span>`}${badge||''}</div>`}
+  return `<div class="ph" style="background:linear-gradient(135deg,${a},${b})">${p.image?`<img src="${esc(imgSrc(p.image))}" alt="" loading="lazy">`:`<span class="em">${icon(p)}</span>`}${badge||''}</div>`}
 function save(){try{localStorage.setItem('omda_cart',JSON.stringify(cart))}catch(e){}}
 function maxQty(p){return typeof p.stock==='number'?p.stock:99}
 function toast(t){const e=$('toast');e.textContent=t;e.hidden=false;clearTimeout(toast.t);toast.t=setTimeout(()=>e.hidden=true,1400)}
