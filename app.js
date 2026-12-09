@@ -79,7 +79,7 @@ $('grid').innerHTML='<div class="sk"></div>'.repeat(4);
 fetch('products.json',{cache:'no-cache'}).then(r=>r.json()).then(d=>{
   DATA=d;const s=d.shop;
   $('shopName').textContent=s.name;$('tagline').textContent=s.tagline;$('addr').textContent=s.address;$('note').textContent=s.note;
-  if(s.since)$('since').textContent='من سنة '+s.since;
+  if(s.since)$('since').textContent='من '+s.since;
   ['askTop','askEmpty','askFoot'].forEach(i=>$(i).href=wa('السلام عليكم، عندي استفسار'));
   $('map').href=s.maps||'#';
   Object.keys(cart).forEach(i=>{if(!byId(i))delete cart[i]});
