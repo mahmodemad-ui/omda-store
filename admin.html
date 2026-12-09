@@ -1,0 +1,21 @@
+<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>إدارة المنتجات</title><link rel="stylesheet" href="style.css"><meta name="robots" content="noindex">
+<style>body{padding:14px}table{width:100%;border-collapse:collapse;background:#fff;font-size:14px}td,th{border:1px solid var(--line);padding:4px}td input{border:0;margin:0;padding:6px;width:100%}.bar{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}.bar button,.bar label{background:var(--p);color:#fff;border:0;border-radius:10px;padding:10px 14px;font:inherit;width:auto;margin:0}</style></head><body>
+<h1 style="color:var(--p)">إدارة المنتجات</h1>
+<p>ارفع ملف Excel (xlsx) أو CSV بالأعمدة: الاسم، القسم، الشركة، السعر، الوحدة، المخزون. عدّل في الجدول، وبعدين نزّل ملف products.json وابعته للمسؤول عن الموقع أو ارفعه مكان القديم.</p>
+<div class="bar"><label>رفع Excel / CSV<input type="file" id="f" accept=".xlsx,.xls,.csv" hidden></label><button id="add">+ منتج</button><button id="dl">تنزيل products.json</button></div>
+<table><thead><tr><th>الاسم</th><th>القسم</th><th>الشركة</th><th>السعر</th><th>الوحدة</th><th>المخزون</th><th></th></tr></thead><tbody id="t"></tbody></table>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.mini.min.js"></script>
+<script>
+let D;const K=['name','category','company','price','unit','stock'];
+const H={'الاسم':'name','القسم':'category','الشركة':'company','السعر':'price','الوحدة':'unit','المخزون':'stock'};
+function draw(){document.getElementById('t').innerHTML=D.products.map((p,i)=>'<tr>'+K.map(k=>`<td><input data-i="${i}" data-k="${k}" value="${(p[k]??'').toString().replace(/"/g,'&quot;')}"></td>`).join('')+`<td><button data-d="${i}">✕</button></td></tr>`).join('')}
+fetch('products.json').then(r=>r.json()).then(d=>{D=d;draw()});
+document.addEventListener('input',e=>{const i=e.target.dataset.i;if(i==null)return;const k=e.target.dataset.k;let v=e.target.value;if(k==='price'||k==='stock')v=v===''?undefined:Number(v);D.products[i][k]=v});
+document.addEventListener('click',e=>{if(e.target.dataset.d){D.products.splice(e.target.dataset.d,1);draw()}});
+document.getElementById('add').onclick=()=>{D.products.push({id:'n'+Date.now(),name:'',category:'',price:0,unit:'قطعة',stock:1});draw()};
+document.getElementById('f').onchange=async e=>{const wb=XLSX.read(await e.target.files[0].arrayBuffer());const rows=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]]);
+ rows.forEach((r,n)=>{const p={id:'n'+Date.now()+n,unit:'قطعة'};for(const h in H){if(r[h]!==undefined)p[H[h]]=(H[h]==='price'||H[h]==='stock')?Number(r[h]):String(r[h]).trim()}if(p.name){const old=D.products.find(x=>x.name===p.name);old?Object.assign(old,p,{id:old.id}):D.products.push(p)}});
+ D.categories=[...new Set(D.products.map(p=>p.category).filter(Boolean))];draw()};
+document.getElementById('dl').onclick=()=>{D.categories=[...new Set(D.products.map(p=>p.category).filter(Boolean))];const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(D,null,1)],{type:'application/json'}));a.download='products.json';a.click()};
+</script></body></html>
