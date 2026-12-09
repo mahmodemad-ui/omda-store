@@ -4,6 +4,9 @@ const $=id=>document.getElementById(id);
 const norm=s=>(s||'').toString().toLowerCase().replace(/[أإآ]/g,'ا').replace(/ى/g,'ي').replace(/ة/g,'ه').replace(/[\u064B-\u0652\u0640]/g,'').replace(/[٠-٩]/g,d=>'٠١٢٣٤٥٦٧٨٩'.indexOf(d)).trim();
 const num=n=>Number(n).toLocaleString('en-US',{maximumFractionDigits:2});
 const money=n=>num(n)+' ج.م';
+const hasPrice=p=>typeof p.price==='number'&&isFinite(p.price);
+const priceHtml=p=>hasPrice(p)?`${num(p.price)} <small>ج.م / ${esc(p.unit||'قطعة')}</small>`:'<span class="askpr">السعر عند الطلب</span>';
+const lowStock=p=>typeof p.stock==='number'&&p.stock>0&&p.stock<=3;
 const esc=s=>(s||'').toString().replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const byId=id=>DATA.products.find(p=>p.id===id);
 const PAL=[['#0f6f80','#2fa3b5'],['#c2571a','#f2994a'],['#3d6b4f','#6fb086'],['#6a4c93','#a58bd0'],['#b23a48','#e27a85'],['#2f5d8a','#6aa0d6'],['#8a6d1f','#d9b84a']];
@@ -29,29 +32,34 @@ function render(){
     const out=p.stock===0;
     const badge=out?'<span class="badge out">نفد</span>':(p.sample?'<span class="badge smp">مثال</span>':'');
     return `<article class="card" data-open="${p.id}">${ph(p,badge)}<div class="cbody"><h3>${esc(p.name)}</h3>
-    <div class="pr">${num(p.price)} <small>ج.م / ${esc(p.unit||'قطعة')}</small></div>
-    ${!out&&p.stock<=3?`<div class="low">باقي ${num(p.stock)} بس</div>`:''}
+    <div class="pr">${priceHtml(p)}</div>
+    ${!out&&lowStock(p)?`<div class="low">باقي ${num(p.stock)} بس</div>`:''}
     ${cart[p.id]?stepper(p.id):`<button class="add" data-a="+" data-id="${p.id}" ${out?'disabled':''}>${out?'غير متاح':'أضف للسلة'}</button>`}</div></article>`}).join('');
-  const ids=Object.keys(cart),n=ids.reduce((s,i)=>s+cart[i],0),sum=ids.reduce((s,i)=>s+cart[i]*byId(i).price,0);
-  $('cartBar').hidden=!n;$('cartCount').textContent=num(n);$('cartTotal').textContent=money(sum);
-  $('sum').textContent=money(sum);
-  $('lines').innerHTML=ids.map(i=>{const p=byId(i);return `<li><div class="n">${esc(p.name)}<small>${num(p.price)} × ${num(cart[i])} = ${money(p.price*cart[i])}</small></div>${stepper(i)}</li>`}).join('');
+  const ids=Object.keys(cart),n=ids.reduce((s,i)=>s+cart[i],0),sum=ids.reduce((s,i)=>s+cart[i]*(hasPrice(byId(i))?byId(i).price:0),0);
+  const anyAsk=ids.some(i=>!hasPrice(byId(i)));
+  $('cartBar').hidden=!n;$('cartCount').textContent=num(n);
+  $('cartTotal').textContent=anyAsk?(sum>0?money(sum)+' +':'السعر عند الطلب'):money(sum);
+  $('sum').textContent=anyAsk?(sum>0?money(sum)+' + أصناف بسعر عند الطلب':'السعر عند الطلب'):money(sum);
+  $('lines').innerHTML=ids.map(i=>{const p=byId(i);return `<li><div class="n">${esc(p.name)}<small>${hasPrice(p)?num(p.price)+' × '+num(cart[i])+' = '+money(p.price*cart[i]):num(cart[i])+' × السعر عند الطلب'}</small></div>${stepper(i)}</li>`}).join('');
   if(!n)$('sheet').hidden=true;
 }
 let openId=null;
 function renderDetail(){if(!openId)return;const p=byId(openId);const out=p.stock===0;
   $('dbody').innerHTML=`${ph(p,out?'<span class="badge out">نفد</span>':(p.sample?'<span class="badge smp">مثال</span>':''))}
   <h2>${esc(p.name)}</h2><div class="meta">${esc(p.category)}${p.company?' • '+esc(p.company):''}</div>
-  <div class="pr">${num(p.price)} <small>ج.م / ${esc(p.unit||'قطعة')}</small></div>
-  ${out?'<div class="low" style="color:#b3261e">غير متاح حاليًا</div>':(p.stock<=3?`<div class="low">باقي ${num(p.stock)} بس</div>`:'<div class="meta">متاح في المحل</div>')}
+  <div class="pr">${priceHtml(p)}</div>
+  ${p.size?`<div class="meta">الحجم: ${esc(p.size)}</div>`:''}
+  ${out?'<div class="low" style="color:#b3261e">غير متاح حاليًا</div>':(lowStock(p)?`<div class="low">باقي ${num(p.stock)} بس</div>`:'')}
   ${cart[p.id]?stepper(p.id):`<button class="add" data-a="+" data-id="${p.id}" ${out?'disabled':''}>${out?'غير متاح':'أضف للسلة'}</button>`}
   <a class="ask" target="_blank" rel="noopener" href="${wa('عايز أسأل عن: '+p.name)}">اسأل عن المنتج على واتساب</a>`}
 function cats(){const cs=['الكل',...DATA.categories];
   $('cats').innerHTML=cs.map(c=>`<button class="chip ${c===cat?'on':''}" data-c="${esc(c)}">${esc(c)}</button>`).join('')}
 function order(){
   const ids=Object.keys(cart);let t=`طلب جديد من متجر ${DATA.shop.name}\n\n`;let sum=0;
-  ids.forEach((i,k)=>{const p=byId(i);sum+=p.price*cart[i];t+=`${k+1}) ${p.name} × ${cart[i]} = ${p.price*cart[i]} ج.م\n`});
-  t+=`\nالإجمالي: ${sum} ج.م`;
+  let anyAsk=false;
+  ids.forEach((i,k)=>{const p=byId(i);const hp=hasPrice(p);if(hp)sum+=p.price*cart[i];else anyAsk=true;
+    t+=`${k+1}) ${p.name} × ${cart[i]} = ${hp?p.price*cart[i]+' ج.م':'السعر عند الطلب'}\n`});
+  t+=`\nالإجمالي: ${sum} ج.م${anyAsk?' + أصناف بسعر عند الطلب':''}`;
   if($('cname').value.trim())t+=`\nالاسم: ${$('cname').value.trim()}`;
   if($('cnote').value.trim())t+=`\nملاحظات: ${$('cnote').value.trim()}`;
   t+=`\n(استلام من المحل)`;
