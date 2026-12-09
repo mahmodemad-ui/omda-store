@@ -37,8 +37,9 @@
    "unit": "قطعة",
    "image": null,
    "size": "9 كجم",
-   "price": null,
-   "stock": null
+   "price": 471.75,
+   "stock": null,
+   "price_src": "الطارق #13"
   },
   {
    "id": "k03",
@@ -269,8 +270,9 @@
    "unit": "قطعة",
    "image": null,
    "size": "1 لتر",
-   "price": null,
-   "stock": null
+   "price": 86.25,
+   "stock": null,
+   "price_src": "الطارق #80"
   },
   {
    "id": "c24",
@@ -335,8 +337,9 @@
    "unit": "قطعة",
    "image": null,
    "size": "6 رول",
-   "price": null,
-   "stock": null
+   "price": 70.5,
+   "stock": null,
+   "price_src": "الطارق #207"
   },
   {
    "id": "c30",
@@ -346,8 +349,9 @@
    "unit": "قطعة",
    "image": null,
    "size": "6 رول",
-   "price": null,
-   "stock": null
+   "price": 90.5,
+   "stock": null,
+   "price_src": "الطارق #205"
   },
   {
    "id": "p31",
@@ -516,8 +520,9 @@
    "unit": "قطعة",
    "image": null,
    "size": "2.5 كجم",
-   "price": null,
-   "stock": null
+   "price": 204.75,
+   "stock": null,
+   "price_src": "الطارق #6"
   },
   {
    "id": "n46",
@@ -527,8 +532,9 @@
    "unit": "قطعة",
    "image": null,
    "size": "مش مطبوع",
-   "price": 5,
-   "stock": 64
+   "price": 64,
+   "stock": 64,
+   "price_src": "سعر المحل القديم (floot)"
   },
   {
    "id": "n47",
@@ -582,8 +588,9 @@
    "unit": "قطعة",
    "image": null,
    "size": "مش مطبوع",
-   "price": null,
-   "stock": null
+   "price": 14.75,
+   "stock": null,
+   "price_src": "الطارق #116"
   },
   {
    "id": "n52",
@@ -615,8 +622,9 @@
    "unit": "قطعة",
    "image": null,
    "size": "مش مطبوع",
-   "price": null,
-   "stock": null
+   "price": 47.5,
+   "stock": null,
+   "price_src": "الطارق #134"
   },
   {
    "id": "n55",
@@ -736,8 +744,9 @@
    "unit": "قطعة",
    "image": null,
    "size": "16 فوطة",
-   "price": null,
-   "stock": null
+   "price": 45.25,
+   "stock": null,
+   "price_src": "الطارق #251"
   },
   {
    "id": "p66",
@@ -782,6 +791,18 @@
    "size": "مش مطبوع",
    "price": null,
    "stock": null
+  },
+  {
+   "id": "n70",
+   "name": "أوكسي أوتوماتيك 9 كجم",
+   "category": "مساحيق وسوائل غسيل",
+   "company": "أوكسي",
+   "size": "9 كجم",
+   "unit": "قطعة",
+   "price": 500,
+   "stock": null,
+   "image": null,
+   "price_src": "سعر صاحب المحل (يدوي)"
   }
  ]
 }
