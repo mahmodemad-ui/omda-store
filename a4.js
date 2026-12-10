@@ -32,7 +32,8 @@ function renderHome() {
   const catCount = (n) => DATA.products.filter((p) => catOf(p) === n).length;
   const TREE = Array.isArray(DATA.catsTree) ? DATA.catsTree : null;
   const tileHTML = (n, c) => {
-    const im = (DATA.catImages || {})[n];
+    let im = (DATA.catImages || {})[n] || '';
+    if (!im && c) { const fp = DATA.products.find((x) => catOf(x) === n && x.image); if (fp) im = srcOf(fp); }
     const inner = im ? '<img class="a" src="' + esc(im) + '" alt="" loading="lazy">' : '<span class="ph">' + esc(n) + '</span>';
     return '<button class="blob' + (c ? '' : ' soon') + '"' + (c ? ' data-c="' + esc(n) + '"' : '') + '><span class="b">' + inner + '</span><small>' + esc(n) + '</small>' + (c ? '' : '<em class="soonb">قريباً</em>') + '</button>';
   };
