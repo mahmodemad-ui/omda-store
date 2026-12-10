@@ -155,6 +155,7 @@ function normalizeCatalog(cat) {
   cat = cat && typeof cat === 'object' ? cat : {};
   if (!Array.isArray(cat.products)) cat.products = [];
   if (!Array.isArray(cat.categories)) cat.categories = [];
+  if (!cat.catImages || typeof cat.catImages !== 'object') cat.catImages = {};
   if (!Array.isArray(cat.brands)) cat.brands = [];
   const byId = new Map(cat.brands.map((b) => [b.id, b]));
   const byName = new Map(cat.brands.map((b) => [b.name, b]));
@@ -419,15 +420,48 @@ export default {
           if (!name) return json({ ok: false, error: 'اسم القسم مطلوب' }, 400);
           const cat = await getCatalog(env, request);
           cat.categories = Array.isArray(cat.categories) ? cat.categories : [];
+          cat.catImages = cat.catImages && typeof cat.catImages === 'object' ? cat.catImages : {};
+          const at = cat.categories.indexOf(name);
           if (body.remove) {
             if ((cat.products || []).some((p) => p.category === name))
               return json({ ok: false, error: 'فيه منتجات في القسم ده، انقلها الأول' }, 400);
             cat.categories = cat.categories.filter((c) => c !== name);
-          } else if (!cat.categories.includes(name)) {
-            cat.categories.push(name);
+            const old = cat.catImages[name];
+            if (old && String(old).startsWith('/img/')) {
+              try { await env.OMDA.delete('img:' + String(old).slice(5)); } catch (e) {}
+            }
+            delete cat.catImages[name];
+          } else if (body.dir) {
+            if (at < 0) return json({ ok: false, error: 'القسم مش موجود' }, 404);
+            const j = body.dir === 'up' ? at - 1 : at + 1;
+            if (j >= 0 && j < cat.categories.length) {
+              const tmp = cat.categories[j];
+              cat.categories[j] = cat.categories[at];
+              cat.categories[at] = tmp;
+            }
+          } else {
+            if (at < 0) cat.categories.push(name);
+            const pic = body.image;
+            if (typeof pic === 'string' && pic.startsWith('data:image/')) {
+              const b64 = pic.slice(pic.indexOf(',') + 1);
+              if (b64.length > 400000) return json({ ok: false, error: 'الصورة كبيرة، جرّب صورة تانية' }, 400);
+              const iid = 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+              await env.OMDA.put('img:' + iid, b64);
+              const prev = cat.catImages[name];
+              cat.catImages[name] = '/img/' + iid;
+              if (prev && String(prev).startsWith('/img/')) {
+                try { await env.OMDA.delete('img:' + String(prev).slice(5)); } catch (e) {}
+              }
+            } else if (body.clearImage) {
+              const prev = cat.catImages[name];
+              if (prev && String(prev).startsWith('/img/')) {
+                try { await env.OMDA.delete('img:' + String(prev).slice(5)); } catch (e) {}
+              }
+              delete cat.catImages[name];
+            }
           }
           await putCatalog(env, cat);
-          return json({ ok: true, categories: cat.categories });
+          return json({ ok: true, categories: cat.categories, catImages: cat.catImages });
         }
 
         if (path === '/api/admin/brand' && method === 'POST') {
