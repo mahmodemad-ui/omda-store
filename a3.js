@@ -31,8 +31,17 @@ function sizeLabel(p) {
 }
 function unitLabel(p) { return (p.unit || 'قطعة').trim(); }
 function priceHTML(p) {
-  if (!hasPrice(p)) return '<div class="price ask">السعر عند الطلب</div>';
-  return '<div class="price">' + num(p.price) + ' <small>جنيه / ' + esc(unitLabel(p)) + '</small></div>';
+  if (!hasPrice(p)) {
+    const us = unitsOf(p).filter((u) => u.p > 0);
+    if (us.length) {
+      const mn = us.reduce((a, b) => (b.p < a.p ? b : a));
+      return '<div class="price">من ' + num(mn.p) + ' <small>جنيه / ' + esc(mn.u) + '</small></div>';
+    }
+    return '<div class="price ask">السعر عند الطلب</div>';
+  }
+  const us2 = unitsOf(p).filter((u) => u.p > 0);
+  const tail = us2.length ? ' <small class="ufrom">+ ' + esc(us2.map((u) => u.u).join(' / ')) + '</small>' : '';
+  return '<div class="price">' + num(p.price) + ' <small>جنيه / ' + esc(unitLabel(p)) + '</small>' + tail + '</div>';
 }
 function cardHTML(p) {
   const out = p.stock === 0;

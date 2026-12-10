@@ -14,6 +14,7 @@ $('qx').onclick = () => { term = ''; $('q').value = ''; $('qx').hidden = true; r
 /* ===== boot ===== */
 (async () => {
   DATA = await loadCatalog();
+  try { const dv = await fetch('/api/delivery', { cache: 'no-cache' }); if (dv.ok) DELIV = Object.assign(DELIV, await dv.json()); } catch (e) {}
   DATA.brands = DATA.brands || []; DATA.catImages = DATA.catImages || {};
   if (DATA.shop && DATA.shop.name) $('shopName').textContent = DATA.shop.name;
   render();

@@ -20,6 +20,7 @@
 const SESSION_MAX = 30 * 24 * 3600;
 const CATALOG_KEY = 'catalog';
 const ANN_KEY = 'announcement';
+const DELIVERY_KEY = 'delivery';
 const ORDERS_KEY = 'orders:index';
 const COUNTER_KEY = 'counter:order';
 const STOCKLOG_KEY = 'stocklog';
@@ -219,7 +220,29 @@ function cleanProduct(p) {
   if (p.priceSuggested) out.priceSuggested = true;
   if (p.image) out.image = String(p.image).slice(0, 300);
   if (p.note) out.note = String(p.note).slice(0, 200);
+  if (Array.isArray(p.units)) {
+    const us = [];
+    for (const u of p.units.slice(0, 12)) {
+      const lab = String((u && u.u) || '').trim().slice(0, 20);
+      const pr = Number(u && u.p);
+      if (lab && isFinite(pr) && pr >= 0) us.push({ u: lab, p: Math.round(pr * 100) / 100 });
+    }
+    if (us.length) out.units = us;
+  }
   return out;
+}
+
+async function getDelivery(env) {
+  const raw = await env.OMDA.get(DELIVERY_KEY);
+  let d = null;
+  try { d = raw ? JSON.parse(raw) : null; } catch (e) { d = null; }
+  d = d || {};
+  return {
+    enabled: !!d.enabled,
+    fee: Math.max(0, Math.round((Number(d.fee) || 0) * 100) / 100),
+    min: Math.max(0, Math.round((Number(d.min) || 0) * 100) / 100),
+    note: String(d.note || '').slice(0, 120),
+  };
 }
 
 export default {
@@ -241,6 +264,10 @@ export default {
         return json(a || { active: false }, 200, { 'cache-control': 'public, max-age=10' });
       }
 
+      if (path === '/api/delivery' && method === 'GET') {
+        return json(await getDelivery(env), 200, { 'cache-control': 'public, max-age=10' });
+      }
+
       if (path === '/api/order' && method === 'POST') {
         const body = await request.json().catch(() => ({}));
         const raw = Array.isArray(body.items) ? body.items.slice(0, 60) : [];
@@ -259,13 +286,19 @@ export default {
           const qty = Math.floor(Number(it && it.qty));
           if (!p || !(qty > 0)) continue;
           const q = Math.max(1, Math.min(999, qty));
-          const price = typeof p.price === 'number' && isFinite(p.price) ? p.price : null;
+          const ulab = String((it && it.u) || '').trim().slice(0, 20);
+          let uobj = null;
+          if (ulab && Array.isArray(p.units)) uobj = p.units.find((x) => x && x.u === ulab) || null;
+          const price = uobj
+            ? (typeof uobj.p === 'number' && isFinite(uobj.p) ? uobj.p : null)
+            : (typeof p.price === 'number' && isFinite(p.price) ? p.price : null);
           if (price === null) hasUnpriced = true;
           else total += price * q;
           lines.push({
             id: p.id,
             name: p.name,
-            unit: p.unit || 'قطعة',
+            unit: uobj ? uobj.u : (p.unit || 'قطعة'),
+            unitPrice: !!uobj,
             price,
             qty: q,
             line: price === null ? null : round2(price * q),
@@ -273,6 +306,16 @@ export default {
         }
         if (!lines.length) return json({ ok: false, error: 'الأصناف مش موجودة في المتجر' }, 400);
         total = round2(total);
+        const deliv = await getDelivery(env);
+        const subtotal = total;
+        let delivFee = 0;
+        if (deliv.enabled) {
+          if (deliv.min > 0 && subtotal < deliv.min) {
+            return json({ ok: false, error: 'أقل قيمة للطلب ' + deliv.min + ' جنيه — زوّد أصناف أو اختار استلام من المحل' }, 400);
+          }
+          delivFee = deliv.fee;
+          total = round2(subtotal + delivFee);
+        }
 
         const seq = Number((await env.OMDA.get(COUNTER_KEY)) || 0) + 1;
         const no = 'OM-' + cairoStamp(Date.now()) + '-' + String(seq).padStart(4, '0');
@@ -282,6 +325,8 @@ export default {
           status: STATUSES[0],
           items: lines,
           total,
+          subtotal,
+          delivery: deliv.enabled ? { fee: delivFee, min: deliv.min, note: deliv.note } : null,
           hasUnpriced,
           customer: {
             name: String((body && body.name) || '').trim().slice(0, 60),
@@ -618,6 +663,18 @@ export default {
           if (a.link && /^wa\.me\//i.test(a.link)) a.link = 'https://' + a.link;
           await env.OMDA.put(ANN_KEY, JSON.stringify(a));
           return json({ ok: true, announcement: a });
+        }
+
+        if (path === '/api/admin/delivery' && method === 'POST') {
+          const body = await request.json().catch(() => ({}));
+          const d = {
+            enabled: !!body.enabled,
+            fee: Math.max(0, Math.round((Number(body.fee) || 0) * 100) / 100),
+            min: Math.max(0, Math.round((Number(body.min) || 0) * 100) / 100),
+            note: String(body.note || '').trim().slice(0, 120),
+          };
+          await env.OMDA.put(DELIVERY_KEY, JSON.stringify(d));
+          return json({ ok: true, delivery: d });
         }
 
         if (path === '/api/admin/orders' && method === 'GET') {
