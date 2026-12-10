@@ -455,6 +455,7 @@ export default {
               const st = Number(String(r.stock).replace(/[^0-9.-]/g, ''));
               if (isFinite(st)) stock = Math.max(0, Math.floor(st));
             }
+            const imgUrl = (r.image && /^https?:\/\//i.test(String(r.image).trim())) ? String(r.image).trim().slice(0, 300) : '';
             let brand = brandName ? brandByName.get(brandName) : null;
             if (brandName && !brand) {
               brand = { id: 'b' + (cat.brands.length + 1) + Math.random().toString(36).slice(2, 5), name: brandName };
@@ -471,12 +472,13 @@ export default {
               if (brand) { exist.brandId = brand.id; exist.company = brand.name; }
               if (r.size) exist.size = String(r.size).trim().slice(0, 60);
               if (r.unit) exist.unit = String(r.unit).trim().slice(0, 20) || exist.unit;
+              if (imgUrl) exist.image = imgUrl;
               if (buy !== null) exist.buy = buy;
               if (price !== null) { exist.price = price; exist.priceSuggested = derived; }
               if (typeof stock === 'number') exist.stock = stock;
               updated++;
             } else {
-              const prod = cleanProduct({ name, category, brandId: brand ? brand.id : undefined, company: brand ? brand.name : brandName, size: r.size, unit: r.unit, price, stock, buy });
+              const prod = cleanProduct({ name, category, brandId: brand ? brand.id : undefined, company: brand ? brand.name : brandName, size: r.size, unit: r.unit, price, stock, buy, image: imgUrl });
               if (derived) prod.priceSuggested = true;
               if (!dry) { cat.products.push(prod); byName.set(name, prod); }
               added++;
@@ -484,6 +486,23 @@ export default {
           }
           if (!dry) await putCatalog(env, cat);
           return json({ ok: true, dryRun: dry, added, updated, suggested, newCategories: newCats, newBrands, problems, total: cat.products.length });
+        }
+
+        if (path === '/api/admin/price-approve' && method === 'POST') {
+          const body = await request.json().catch(() => ({}));
+          const cat = await getCatalog(env, request);
+          cat.products = Array.isArray(cat.products) ? cat.products : [];
+          let n = 0;
+          if (body.all) {
+            for (const p of cat.products) if (p.priceSuggested) { delete p.priceSuggested; n++; }
+          } else {
+            const id = String(body.id || '');
+            const p = cat.products.find((x) => x.id === id);
+            if (!p) return json({ ok: false, error: 'المنتج مش موجود' }, 404);
+            if (p.priceSuggested) { delete p.priceSuggested; n = 1; }
+          }
+          await putCatalog(env, cat);
+          return json({ ok: true, approved: n, total: cat.products.length });
         }
 
         if (path === '/api/admin/category' && method === 'POST') {
