@@ -26,7 +26,7 @@ try { myOrders = JSON.parse(localStorage.getItem('omda_my_orders') || '[]') || [
 const $ = (id) => document.getElementById(id);
 const esc = (s) => (s == null ? '' : String(s)).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const num = (n) => Number(n).toLocaleString('en-US', { maximumFractionDigits: 2 });
-const hasPrice = (p) => typeof p.price === 'number' && isFinite(p.price);
+const hasPrice = (p) => typeof p.price === 'number' && isFinite(p.price) && !p.priceSuggested;
 const byId = (id) => DATA.products.find((p) => p.id === id);
 const brandById = (id) => (DATA.brands || []).find((b) => b.id === id);
 const norm = (s) => (s || '').toString().toLowerCase().replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/[\u064B-\u0652\u0640]/g, '');
