@@ -625,7 +625,7 @@ function mapRows(rows) {
     const o = {};
     keys.forEach((k, i) => { const idx = hasHeader ? map[k] : i; o[k] = (idx == null || idx < 0) ? '' : String(r[idx] == null ? '' : r[idx]).trim(); });
     return o;
-  }).filter((o) => o.name || o.price || o.buy);
+  }).filter((o) => Object.keys(o).some((k) => o[k] !== ''));
   return { rows: out, map: hasHeader ? map : 'positional' };
 }
 let IMP_ROWS = [];
@@ -639,14 +639,19 @@ $('impTpl').onclick = () => {
 $('impFile').addEventListener('change', async () => {
   const f = $('impFile').files && $('impFile').files[0];
   if (!f) return;
-  msg($('impMsg'), 'بنقرا الملف...');
-  const text = await f.text();
-  const parsed = mapRows(parseCSV(text));
-  IMP_ROWS = parsed.rows;
-  msg($('impMsg'), IMP_ROWS.length + ' صف اتقرأ من الملف');
-  if (!IMP_ROWS.length) { $('impPreviewCard').hidden = true; return; }
-  $('impPreviewCard').hidden = false;
-  await impPreview();
+  msg($('impMsg'), 'بنقرا الملف...', 'ok');
+  try {
+    let text = '';
+    try { text = await f.text(); } catch (e) { await new Promise((r) => setTimeout(r, 700)); text = await f.text(); }
+    const parsed = mapRows(parseCSV(text));
+    IMP_ROWS = parsed.rows;
+    if (!IMP_ROWS.length) { msg($('impMsg'), 'الملف فاضي أو مش CSV مفهوم', 'err'); $('impPreviewCard').hidden = true; return; }
+    msg($('impMsg'), IMP_ROWS.length + ' صف اتقرأ من الملف', 'ok');
+    $('impPreviewCard').hidden = false;
+    await impPreview();
+  } catch (e) {
+    msg($('impMsg'), 'مش قادر يقرا الملف: ' + e.message + ' — اختار الملف تاني', 'err');
+  }
 });
 async function impBatch(rows, dry) {
   return await api('/api/admin/import', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ rows: rows, dryRun: dry }) });
@@ -655,9 +660,10 @@ async function impPreview() {
   const chunks = [];
   for (let i = 0; i < IMP_ROWS.length; i += 150) chunks.push(IMP_ROWS.slice(i, i + 150));
   let added = 0, updated = 0, suggested = 0, problems = [], newCats = [], newBrands = [];
-  msg($('impSummary'), 'بنجهّز المراجعة...');
+  msg($('impSummary'), 'بنجهّز المراجعة...', 'ok');
   for (const c of chunks) {
-    const r = await impBatch(c, true);
+    let r;
+    try { r = await impBatch(c, true); } catch (e) { msg($('impSummary'), 'المراجعة وقفت: ' + e.message, 'err'); return; }
     added += r.added || 0; updated += r.updated || 0; suggested += r.suggested || 0;
     problems = problems.concat(r.problems || []);
     newCats = newCats.concat(r.newCategories || []);
