@@ -293,7 +293,8 @@ async function save() {
     unit: $('f_unit').value,
     price: ask ? null : Number(priceRaw),
     stock: $('f_stock').value === '' ? undefined : Number($('f_stock').value),
-    minStock: $('f_min').value === '' ? undefined : Number($('f_min').value)
+    minStock: $('f_min').value === '' ? undefined : Number($('f_min').value),
+    image: editing ? editing.image : undefined
   };
   $('saveBtn').disabled = true;
   msg($('formMsg'), 'بيتحفظ...', 'ok');
