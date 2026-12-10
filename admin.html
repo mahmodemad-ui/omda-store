@@ -103,6 +103,7 @@ dialog::backdrop{background:rgba(10,30,36,.5)}
   <div class="tabs">
     <button data-tab="products" class="on">المنتجات</button>
     <button data-tab="cats">الأقسام</button>
+    <button data-tab="brands">الشركات</button>
     <button data-tab="stock">المخزون <span id="stockCount"></span></button>
     <button data-tab="ann">الإعلان</button>
   </div>
@@ -122,6 +123,12 @@ dialog::backdrop{background:rgba(10,30,36,.5)}
       <div id="catMsg" class="msg"></div>
     </div>
     <div class="card" id="catlist"></div>
+  </section>
+  <section id="tab-brands" hidden>
+    <div class="row" style="margin-bottom:10px"><button class="mint" id="addBrandBtn">+ شركة جديدة</button></div>
+    <input id="bq" type="text" placeholder="ابحث باسم الشركة..." style="margin-bottom:10px">
+    <div class="card" id="blist"></div>
+    <div class="foot" id="bcount"></div>
   </section>
   <section id="tab-stock" hidden>
     <div class="row" style="margin-bottom:10px;align-items:flex-end">
@@ -183,7 +190,7 @@ dialog::backdrop{background:rgba(10,30,36,.5)}
     <label for="f_name">اسم المنتج *</label>
     <input id="f_name" type="text">
     <div class="row">
-      <div><label for="f_brand">الماركة</label><input id="f_brand" type="text"></div>
+      <div><label for="f_brand">الماركة</label><select id="f_brand"></select></div>
       <div><label for="f_size">الحجم / الوزن</label><input id="f_size" type="text" placeholder="1 كجم"></div>
     </div>
     <label for="f_cat">القسم</label>
@@ -218,6 +225,24 @@ dialog::backdrop{background:rgba(10,30,36,.5)}
 <script src="imgdata4.js"></script>
 <script src="imgdata5.js"></script>
 <script src="imgdata6.js"></script>
+<dialog id="bdlg">
+  <div class="dlg-in">
+    <div class="dlg-head"><b id="bdlgTitle">شركة جديدة</b><button type="button" class="close" id="bdlgClose">×</button></div>
+    <label for="b_name">اسم الشركة *</label>
+    <input id="b_name" type="text" placeholder="مثال: بريل">
+    <label for="b_desc">وصف قصير (اختياري)</label>
+    <textarea id="b_desc" placeholder="سطرين عن الشركة"></textarea>
+    <label for="b_logo">اللوجو (اختياري)</label>
+    <input id="b_logo" type="file" accept="image/*">
+    <div id="b_logoPrev" style="margin-top:8px"></div>
+    <div class="row" style="margin-top:14px">
+      <button id="bsaveBtn">حفظ</button>
+      <button class="ghost" id="bdelBtn" hidden>حذف</button>
+    </div>
+    <div id="bMsg" class="msg"></div>
+  </div>
+</dialog>
+
 <script>
 const imgSrc = (k) => (window.OMDA_IMG && window.OMDA_IMG[k]) || k;
 const $ = (id) => document.getElementById(id);
@@ -296,9 +321,97 @@ async function loadCatalog() {
   CAT = await api('/api/products');
   CAT.products = CAT.products || [];
   CAT.categories = CAT.categories || [];
+  CAT.brands = CAT.brands || [];
   if (CAT.shop && CAT.shop.name) $('shopName').textContent = CAT.shop.name;
   fillCats();
   renderProducts();
+}
+
+let brandEditing = null;
+let pendingLogo = null;
+
+function brandName(id) {
+  const b = (CAT.brands || []).find((x) => x.id === id);
+  return b ? b.name : '';
+}
+
+function fillBrands(cur) {
+  const sel = $('f_brand');
+  const list = (CAT.brands || []).slice().sort((a, b) => a.name.localeCompare(b.name, 'ar'));
+  sel.innerHTML = '<option value="">بدون ماركة</option>' +
+    list.map((b) => '<option value="' + esc(b.id) + '">' + esc(b.name) + '</option>').join('') +
+    '<option value="__new">+ شركة جديدة…</option>';
+  if (cur) sel.value = cur;
+  if (sel.value !== cur) sel.value = '';
+}
+
+function renderBrands() {
+  const q = ($('bq').value || '').trim();
+  const list = (CAT.brands || []).filter((b) => !q || b.name.indexOf(q) >= 0);
+  const counts = {};
+  CAT.products.forEach((p) => { if (p.brandId) counts[p.brandId] = (counts[p.brandId] || 0) + 1; });
+  $('bcount').textContent = list.length + ' شركة من ' + (CAT.brands || []).length;
+  $('blist').innerHTML = list.map((b) => {
+    const n = counts[b.id] || 0;
+    return '<div class="item">' +
+      '<div class="thumb">' + (b.logo ? '<img src="' + esc(imgSrc(b.logo)) + '" alt="" loading="lazy">' : 'بدون لوجو') + '</div>' +
+      '<div class="t"><b>' + esc(b.name) + '</b><span>' + n + ' صنف' + (b.desc ? ' • ' + esc(b.desc.slice(0, 60)) : '') + '</span></div>' +
+      '<div class="acts"><button class="ghost" data-bed="' + esc(b.id) + '">تعديل</button></div></div>';
+  }).join('') || '<div class="muted">مفيش شركات لسه. اضغط «+ شركة جديدة».</div>';
+}
+
+function openBrandForm(b) {
+  brandEditing = b || null;
+  pendingLogo = null;
+  $('bdlgTitle').textContent = b ? 'تعديل شركة' : 'شركة جديدة';
+  $('b_name').value = b ? (b.name || '') : '';
+  $('b_desc').value = b ? (b.desc || '') : '';
+  $('b_logo').value = '';
+  $('b_logoPrev').innerHTML = (b && b.logo) ? '<img src="' + esc(imgSrc(b.logo)) + '" alt="" style="width:72px;height:72px;object-fit:contain;border-radius:10px;background:#f4f4f6">' : '';
+  $('bdelBtn').hidden = !b;
+  msg($('bMsg'), '');
+  $('bdlg').showModal();
+}
+
+$('b_logo').addEventListener('change', async () => {
+  const f = $('b_logo').files && $('b_logo').files[0];
+  if (!f) return;
+  try {
+    msg($('bMsg'), 'بنجهّز اللوجو...');
+    pendingLogo = await shrink(f);
+    $('b_logoPrev').innerHTML = '<img src="' + pendingLogo + '" alt="" style="width:72px;height:72px;object-fit:contain;border-radius:10px;background:#f4f4f6">';
+    msg($('bMsg'), 'اللوجو جاهز، اضغط حفظ');
+  } catch (e) { msg($('bMsg'), e.message || 'مشكلة في اللوجو'); }
+});
+
+async function saveBrand() {
+  const name = $('b_name').value.trim();
+  if (!name) return msg($('bMsg'), 'اكتب اسم الشركة');
+  const dup = (CAT.brands || []).find((b) => b.name === name && (!brandEditing || b.id !== brandEditing.id));
+  if (dup) return msg($('bMsg'), 'في شركة بالاسم ده بالفعل');
+  const body = { brand: { id: brandEditing ? brandEditing.id : undefined, name: name, desc: $('b_desc').value.trim() } };
+  if (pendingLogo) body.logo = pendingLogo;
+  $('bsaveBtn').disabled = true;
+  try {
+    await api('/api/admin/brand', { method: 'POST', body: JSON.stringify(body) });
+    $('bdlg').close();
+    await loadCatalog();
+    renderBrands();
+  } catch (e) { msg($('bMsg'), e.message || 'مشكلة في الحفظ'); }
+  finally { $('bsaveBtn').disabled = false; }
+}
+
+async function delBrand() {
+  if (!brandEditing) return;
+  if (!confirm('حذف شركة «' + brandEditing.name + '»؟')) return;
+  $('bdelBtn').disabled = true;
+  try {
+    await api('/api/admin/brand?id=' + encodeURIComponent(brandEditing.id), { method: 'DELETE' });
+    $('bdlg').close();
+    await loadCatalog();
+    renderBrands();
+  } catch (e) { msg($('bMsg'), e.message || 'مش قادرة تحذف'); }
+  finally { $('bdelBtn').disabled = false; }
 }
 
 function fillCats() {
@@ -332,7 +445,7 @@ function openForm(p) {
   pendingImage = null;
   $('dlgTitle').textContent = p ? 'تعديل منتج' : 'منتج جديد';
   $('f_name').value = p ? (p.name || '') : '';
-  $('f_brand').value = p ? (p.company || '') : '';
+  fillBrands(p ? (p.brandId || '') : '');
   $('f_size').value = p ? (p.size || '') : '';
   $('f_price').value = (p && typeof p.price === 'number') ? p.price : '';
   $('f_ask').checked = !(p && typeof p.price === 'number');
@@ -390,7 +503,7 @@ async function save() {
   const p = {
     id: editing ? editing.id : undefined,
     name: name,
-    company: $('f_brand').value.trim(),
+    brandId: $('f_brand').value || undefined,
     size: $('f_size').value.trim(),
     category: $('f_cat').value,
     unit: $('f_unit').value,
@@ -491,12 +604,28 @@ document.querySelectorAll('.tabs button').forEach((b) => {
     $('tab-cats').hidden = t !== 'cats';
     $('tab-ann').hidden = t !== 'ann';
     $('tab-stock').hidden = t !== 'stock';
+    $('tab-brands').hidden = t !== 'brands';
     if (t === 'stock') renderStock();
     if (t === 'cats') renderCats();
+    if (t === 'brands') renderBrands();
   };
 });
 
 $('addBtn').onclick = () => openForm(null);
+$('addBrandBtn').onclick = () => openBrandForm(null);
+$('bdlgClose').onclick = () => $('bdlg').close();
+$('bsaveBtn').onclick = saveBrand;
+$('bdelBtn').onclick = delBrand;
+$('bq').addEventListener('input', renderBrands);
+$('blist').addEventListener('click', (e) => {
+  const id = e.target && e.target.getAttribute && e.target.getAttribute('data-bed');
+  if (!id) return;
+  const b = (CAT.brands || []).find((x) => x.id === id);
+  if (b) openBrandForm(b);
+});
+$('f_brand').addEventListener('change', () => {
+  if ($('f_brand').value === '__new') { openBrandForm(null); $('f_brand').value = ''; }
+});
 $('dlgClose').onclick = () => $('dlg').close();
 $('saveBtn').onclick = save;
 $('delBtn').onclick = del;
