@@ -183,3 +183,12 @@ a{color:inherit;text-decoration:none}
 .adm{margin-top:10px;font-size:12px}
 .adm a{color:var(--mut);text-decoration:none}
 .ann[hidden],.ib[hidden]{display:none}
+
+/* category cards with images */
+.tabs{align-items:flex-end}
+.tabs .tab.hasimg{flex-direction:column;gap:5px;align-items:center;font-size:11.5px;line-height:1.25;
+  max-width:78px;text-align:center;padding-bottom:2px}
+.tabs .tab.hasimg img{width:60px;height:60px;border-radius:18px;object-fit:cover;background:var(--pri-soft);
+  display:block;border:1px solid var(--line)}
+.tabs .tab.hasimg.on img{border-color:var(--pri);box-shadow:0 0 0 2px var(--pri-soft)}
+.tabs .tab.hasimg span{white-space:normal;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
