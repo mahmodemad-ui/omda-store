@@ -340,6 +340,7 @@ export default {
           if (old) {
             if (!prod.image && old.image) prod.image = old.image;
             if (!prod.note && old.note) prod.note = old.note;
+            if (typeof prod.stock === 'undefined' && typeof old.stock === 'number') prod.stock = old.stock;
           }
           if (at >= 0) cat.products[at] = prod; else cat.products.push(prod);
           if (old && old.image && old.image !== prod.image && old.image.startsWith('/img/')) {
