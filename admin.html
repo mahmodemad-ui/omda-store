@@ -52,7 +52,11 @@ dialog::backdrop{background:rgba(10,30,36,.5)}
 .msg{margin-top:10px;font-size:14px;padding:10px;border-radius:10px;display:none}
 .msg.err{display:block;background:#fdeceb;color:var(--red)}
 .msg.ok{display:block;background:#e6f8f2;color:#0a6b52}
-.foot{text-align:center;color:var(--muted);font-size:13px;padding:18px 0}
+.foot{text-align:center;color:var(--muted);font-size:13px;padding:18px 0}    .ordcard { margin-bottom: 10px; }
+    .ordhead { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 6px; }
+    .ordline { font-size: 14px; padding: 2px 0; }
+    .ordtotal { font-weight: 700; margin-top: 6px; }
+
 </style>
 </head>
 <body>
@@ -80,6 +84,7 @@ dialog::backdrop{background:rgba(10,30,36,.5)}
   <div class="tabs">
     <button data-tab="products" class="on">المنتجات</button>
     <button data-tab="cats">الأقسام</button>
+    <button data-tab="orders">الطلبات</button>
     <button data-tab="ann">الإعلان</button>
   </div>
   <section id="tab-products">
@@ -98,6 +103,16 @@ dialog::backdrop{background:rgba(10,30,36,.5)}
       <div id="catMsg" class="msg"></div>
     </div>
     <div class="card" id="catlist"></div>
+  </section>
+  <section id="tab-orders" hidden>
+    <div class="row" style="margin-bottom:10px">
+      <select id="ordFilter">
+        <option value="">كل الطلبات</option>
+      </select>
+      <button class="ghost" id="ordRefresh" style="flex:0 0 auto">تحديث</button>
+    </div>
+    <div id="ordList"></div>
+    <div class="foot" id="ordFoot"></div>
   </section>
   <section id="tab-ann" hidden>
     <div class="card">
@@ -384,6 +399,8 @@ document.querySelectorAll('.tabs button').forEach((b) => {
     $('tab-products').hidden = t !== 'products';
     $('tab-cats').hidden = t !== 'cats';
     $('tab-ann').hidden = t !== 'ann';
+    $('tab-orders').hidden = t !== 'orders';
+    if (t === 'orders') loadOrders();
     if (t === 'cats') renderCats();
   };
 });
@@ -393,6 +410,84 @@ $('dlgClose').onclick = () => $('dlg').close();
 $('saveBtn').onclick = save;
 $('delBtn').onclick = del;
 $('saveAnnBtn').onclick = saveAnn;
+
+const STATUSES = ['جديد', 'مؤكد', 'جاهز للاستلام', 'تم التسليم', 'ملغي'];
+let ORDERS = [];
+
+function ordDate(iso) {
+  try {
+    return new Date(iso).toLocaleString('ar-EG', {
+      timeZone: 'Africa/Cairo', day: '2-digit', month: '2-digit',
+      hour: '2-digit', minute: '2-digit',
+    });
+  } catch (e) { return iso || ''; }
+}
+
+function renderOrders() {
+  const f = $('ordFilter').value;
+  const list = ORDERS.filter((o) => !f || o.status === f);
+  if (!list.length) {
+    $('ordList').innerHTML = '<div class="card"><p class="muted">مفيش طلبات' + (f ? ' بالحالة دي' : '') + ' لسه.</p></div>';
+    return;
+  }
+  $('ordList').innerHTML = list.map((o) => {
+    const items = (o.items || []).map((l) =>
+      '<div class="ordline">' + esc(l.name) + ' × ' + l.qty + ' = ' +
+      (l.price === null ? 'السعر عند الطلب' : (l.line + ' ج.م')) + '</div>').join('');
+    return '<div class="card ordcard">' +
+      '<div class="ordhead"><b>' + esc(o.no) + '</b><span class="muted">' + ordDate(o.ts) + '</span></div>' +
+      items +
+      '<div class="ordtotal">الإجمالي: ' + o.total + ' ج.م' + (o.hasUnpriced ? ' + أصناف بسعر عند الطلب' : '') + '</div>' +
+      (o.customer && o.customer.name ? '<div class="muted">الاسم: ' + esc(o.customer.name) + '</div>' : '') +
+      (o.customer && o.customer.notes ? '<div class="muted">ملاحظات: ' + esc(o.customer.notes) + '</div>' : '') +
+      '<div class="row" style="margin-top:8px"><select data-ord="' + esc(o.no) + '">' +
+      STATUSES.map((st) => '<option value="' + st + '"' + (st === o.status ? ' selected' : '') + '>' + st + '</option>').join('') +
+      '</select></div>' +
+      '</div>';
+  }).join('');
+}
+
+async function loadOrders() {
+  $('ordList').innerHTML = '<div class="card"><p class="muted">جاري التحميل...</p></div>';
+  try {
+    const d = await api('/api/admin/orders?limit=100');
+    ORDERS = d.orders || [];
+    const sel = $('ordFilter');
+    const cur = sel.value;
+    const counts = d.counts || {};
+    sel.innerHTML = '<option value="">كل الطلبات (' + (d.total || 0) + ')</option>' +
+      STATUSES.map((st) => '<option value="' + st + '">' + st + ' (' + (counts[st] || 0) + ')</option>').join('');
+    sel.value = cur;
+    renderOrders();
+    $('ordFoot').textContent = 'آخر ' + ORDERS.length + ' طلب من إجمالي ' + (d.total || 0);
+  } catch (e) {
+    $('ordList').innerHTML = '<div class="card"><p class="muted">' + esc(e.message) + '</p></div>';
+  }
+}
+
+$('ordRefresh').onclick = loadOrders;
+$('ordFilter').onchange = renderOrders;
+document.addEventListener('change', async (e) => {
+  const sel = e.target.closest('select[data-ord]');
+  if (!sel) return;
+  const no = sel.getAttribute('data-ord');
+  const status = sel.value;
+  sel.disabled = true;
+  try {
+    await api('/api/admin/order', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ no: no, status: status }),
+    });
+    const o = ORDERS.find((x) => x.no === no);
+    if (o) o.status = status;
+    renderOrders();
+  } catch (err) {
+    alert(err.message);
+    sel.disabled = false;
+  }
+});
+
 $('q').oninput = renderProducts;
 $('addCatBtn').onclick = async () => {
   const name = $('newCat').value.trim();
