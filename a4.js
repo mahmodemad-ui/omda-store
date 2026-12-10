@@ -39,13 +39,13 @@ function renderHome() {
   };
   h += '<div class="shead"><h3>الأقسام</h3><span class="more" data-gocats="1">الكل <i>‹</i></span></div>';
   if (TREE && TREE.length) {
-    h += TREE.map((g) => {
+    h += '<div class="cats2">' + TREE.map((g) => {
       const subs = (g.subs || []).map((n) => ({ n: n, c: catCount(n) }));
       const ordered = subs.filter((x) => x.c > 0).concat(subs.filter((x) => x.c === 0));
       const tot = subs.reduce((x, y) => x + y.c, 0);
       return '<div class="cgrp"><button class="cgh" data-c="' + esc(g.name) + '"><b>' + esc(g.name) + '</b><span>' + (tot ? num(tot) + ' صنف' : 'قريباً') + '</span></button>' +
         '<div class="blobs">' + ordered.map((x) => tileHTML(x.n, x.c)).join('') + '</div></div>';
-    }).join('');
+    }).join('') + '</div>';
   } else {
     h += '<div class="shead"><h3>الأقسام</h3><span class="more" data-gocats="1">الكل <i>‹</i></span></div>';
     h += '<div class="blobs">' + (DATA.categories || []).map((c) => {
