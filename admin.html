@@ -78,6 +78,15 @@ dialog{position:fixed;inset:0;margin:auto}
   .tabs{flex-wrap:wrap}
   .tabs button{flex:1 1 calc(33.333% - 4px);min-width:0;padding:9px 6px;font-size:13px;white-space:nowrap}
 }
+
+/* select-all + bulk bar */
+.pickrow{display:flex;align-items:center;gap:8px;margin:0 0 8px;font-size:14px;color:var(--muted);cursor:pointer}
+.pickrow input{width:auto;margin:0}
+.bulkbar{position:fixed;left:0;right:0;bottom:0;z-index:60;background:#fff;border-top:1px solid var(--line);box-shadow:0 -4px 14px rgba(0,0,0,.08);padding:10px 12px;display:flex;align-items:center;gap:8px}
+.bulkbar #bulkCount{flex:1;font-size:14px;font-weight:600;min-width:0}
+.bulkbar button{padding:10px 14px;font-size:14px;flex:0 0 auto}
+.danger-zone{margin-top:26px;border:1px solid #f3c9c6;background:#fff8f7}
+.danger-zone h3{color:var(--red)}
 </style>
 </head>
 <body>
@@ -132,6 +141,7 @@ dialog{position:fixed;inset:0;margin:auto}
   <section id="tab-products">
     <div class="row" style="margin-bottom:10px"><button class="mint" id="addBtn">+ منتج جديد</button></div>
     <input id="q" type="text" placeholder="ابحث باسم المنتج..." style="margin-bottom:10px">
+    <label class="pickrow"><input type="checkbox" id="pickAllP"> تحديد الكل</label>
     <div class="card" id="plist"></div>
     <div class="foot" id="pcount"></div>
   </section>
@@ -145,12 +155,14 @@ dialog{position:fixed;inset:0;margin:auto}
       <div id="catMsg" class="msg"></div>
       <p class="muted" style="margin:10px 0 0">لكل قسم: ارفع صورة من الموبايل، غيّرها أو امسحها، وظبط الترتيب بالأسهم.</p>
     </div>
+    <label class="pickrow"><input type="checkbox" id="pickAllC"> تحديد كل الأقسام</label>
     <div class="card" id="catlist"></div>
     <input id="catImgFile" type="file" accept="image/*" hidden>
   </section>
   <section id="tab-brands" hidden>
     <div class="row" style="margin-bottom:10px"><button class="mint" id="addBrandBtn">+ شركة جديدة</button></div>
     <input id="bq" type="text" placeholder="ابحث باسم الشركة..." style="margin-bottom:10px">
+    <label class="pickrow"><input type="checkbox" id="pickAllB"> تحديد كل الشركات</label>
     <div class="card" id="blist"></div>
     <div class="foot" id="bcount"></div>
   </section>
@@ -235,13 +247,15 @@ dialog{position:fixed;inset:0;margin:auto}
       <div id="bkList" class="muted">بنحمّل...</div>
     </div>
     <div class="card">
-      <h3 style="margin:0 0 6px">مسح</h3>
-      <div class="muted" style="margin-bottom:10px">كل مسح بياخد نسخة احتياطية الأول. الأقسام والشركات مش بيمسحوا منتجاتهم — لازم تنقلهم بنفسك.</div>
-      <div class="row">
-        <button class="ghost" id="delSel" style="flex:1">مسح المحدد</button>
-        <button class="danger" id="delAll" style="flex:1">مسح كل المنتجات</button>
-      </div>
+      <h3 style="margin:0 0 6px">مسح المحدد</h3>
+      <div class="muted" style="margin-bottom:10px">علّم على اللي عايزه من تبويب المنتجات أو الأقسام أو الشركات، وهيظهرلك شريط تحت فيه «مسح المحدد». كل مسح بياخد نسخة احتياطية الأول.</div>
+      <button class="ghost" id="delSel" style="width:100%">مسح المحدد من تبويب المنتجات</button>
       <div id="delMsg" class="msg"></div>
+    </div>
+    <div class="card danger-zone">
+      <h3 style="margin:0 0 6px">منطقة خطر</h3>
+      <div class="muted" style="margin-bottom:10px">ده بيمسح كل المنتجات مرة واحدة. الأقسام والشركات هتفضل زي ما هي، والنسخة الاحتياطية بتتاخد الأول.</div>
+      <button class="danger" id="delAll" style="width:100%">مسح كل المنتجات</button>
     </div>
   </section>
   <section id="tab-deliv" hidden>
@@ -346,6 +360,11 @@ dialog{position:fixed;inset:0;margin:auto}
     <div id="bMsg" class="msg"></div>
   </div>
 </dialog>
+<div id="bulkBar" class="bulkbar" hidden>
+  <span id="bulkCount">0 محدد</span>
+  <button class="danger" id="bulkDel">مسح المحدد</button>
+  <button class="ghost" id="bulkClear">إلغاء</button>
+</div>
 <dialog id="delDlg" class="dlg">
   <h3 id="delTitle" style="margin:0 0 6px">تأكيد المسح</h3>
   <div id="delWhat" class="muted" style="margin-bottom:10px"></div>
@@ -523,8 +542,9 @@ function renderBrands() {
     return '<div class="item">' +
       '<div class="thumb">' + (b.logo ? '<img src="' + esc(imgSrc(b.logo)) + '" alt="" loading="lazy">' : 'بدون لوجو') + '</div>' +
       '<div class="t"><b>' + esc(b.name) + '</b><span>' + n + ' صنف' + (b.desc ? ' • ' + esc(b.desc.slice(0, 60)) : '') + '</span></div>' +
-      '<div class="acts"><button class="ghost" data-bed="' + esc(b.id) + '">تعديل</button><button class="danger" data-bdel="' + esc(b.id) + '">مسح</button></div></div>';
+      '<div class="acts"><input type="checkbox" class="pick" data-pickb="' + esc(b.id) + '" aria-label="اختار"><button class="ghost" data-bed="' + esc(b.id) + '">تعديل</button><button class="danger" data-bdel="' + esc(b.id) + '">مسح</button></div></div>';
   }).join('') || '<div class="muted">مفيش شركات لسه. اضغط «+ شركة جديدة».</div>';
+  if (typeof refreshBulk === 'function') refreshBulk();
 }
 
 function openBrandForm(b) {
@@ -642,6 +662,7 @@ function renderProducts() {
       '<div class="t"><b>' + esc(p.name) + '</b><span>' + esc(catLabel(p)) + (p.size ? ' • ' + esc(p.size) : '') + ' • ' + price + ' ' + stock + '</span></div>' +
       '<div class="acts"><input type="checkbox" class="pick" data-pick="' + esc(p.id) + '" aria-label="اختار">' + (p.priceSuggested ? '<button class="ghost" data-approve="' + esc(p.id) + '">موافقة</button> ' : '') + '<button class="ghost" data-edit="' + esc(p.id) + '">تعديل</button>' + '<button class="danger" data-pdel="' + esc(p.id) + '">مسح</button></div></div>';
   }).join('') || '<div class="muted">مفيش منتجات لسه.</div>';
+  if (typeof refreshBulk === 'function') refreshBulk();
 }
 
 function openForm(p) {
@@ -913,6 +934,7 @@ function renderCats() {
       '<div class="thumb">' + (im ? '<img src="' + esc(imgSrc(im)) + '" alt="" loading="lazy">' : 'بدون صورة') + '</div>' +
       '<div class="t"><b>' + esc(c) + '</b><span>' + n + ' منتج</span></div>' +
       '<div class="acts">' +
+        '<input type="checkbox" class="pick" data-pickc="' + esc(c) + '" aria-label="اختار">' +
         '<button class="ghost" data-catimg="' + esc(c) + '">' + (im ? 'تغيير الصورة' : 'صورة') + '</button>' +
         (im ? '<button class="ghost" data-catimgdel="' + esc(c) + '">مسح الصورة</button>' : '') +
         '<button class="ghost" data-catmove="up" data-catname="' + esc(c) + '"' + (i === 0 ? ' disabled' : '') + '>▲</button>' +
@@ -920,6 +942,7 @@ function renderCats() {
         '<button class="danger" data-delcat="' + esc(c) + '">مسح</button>' +
       '</div></div>';
   }).join('') || '<div class="muted">مفيش أقسام.</div>';
+  if (typeof refreshBulk === 'function') refreshBulk();
 }
 
 $('catImgFile').addEventListener('change', async () => {
@@ -1221,6 +1244,7 @@ async function bdAfterChange() {
   if (typeof renderBrands === 'function') renderBrands();
   if (typeof renderCats === 'function') renderCats();
   await bdRev();
+  if (typeof refreshBulk === 'function') refreshBulk();
 }
 
 $('delCancel').onclick = () => { $('delDlg').close(); };
@@ -1231,19 +1255,30 @@ $('delGo').onclick = async () => {
   if (!DEL_SCOPE) { msg($('delDMsg'), 'مفيش حاجة محددة'); return; }
   if (!BD_HASH) { msg($('delDMsg'), 'حدّث الصفحة وجرّب تاني'); return; }
   $('delGo').disabled = true;
+  const scopes = Array.isArray(DEL_SCOPE) ? DEL_SCOPE : [DEL_SCOPE];
+  const tot = { products: 0, brands: 0, categories: 0 };
+  const batches = [];
   try {
-    const r = await api('/api/admin/delete', {
-      method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ scope: DEL_SCOPE, expect: { hash: BD_HASH }, confirm: word }),
-    });
+    for (let i = 0; i < scopes.length; i++) {
+      if (i) await bdRev();
+      if (!BD_HASH) throw new Error('حدّث الصفحة وجرّب تاني');
+      const r = await api('/api/admin/delete', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ scope: scopes[i], expect: { hash: BD_HASH }, confirm: word }),
+      });
+      const c = (r && r.removed) || {};
+      tot.products += c.products || 0; tot.brands += c.brands || 0; tot.categories += c.categories || 0;
+      if (r && r.batch) batches.push(r.batch);
+    }
     $('delDlg').close();
     await bdAfterChange();
-    const c = (r && r.removed) || {};
-    msg($('delMsg'), 'اتمسح: ' + (c.products || 0) + ' منتج، ' + (c.brands || 0) + ' شركة، ' + (c.categories || 0) + ' قسم — النسخة الاحتياطية ' + r.batch, 'ok');
+    msg($('delMsg'), 'اتمسح: ' + tot.products + ' منتج، ' + tot.brands + ' شركة، ' + tot.categories + ' قسم — النسخة الاحتياطية ' + batches.join('، '), 'ok');
     bdBatches();
   } catch (e) {
-    msg($('delDMsg'), e.message || 'المسح فشل');
+    const done = tot.products + tot.brands + tot.categories;
+    msg($('delDMsg'), (e.message || 'المسح فشل') + (done ? ' — لكن ' + done + ' اتمسح قبل الخطأ، راجع تبويب البيانات' : ''));
     await bdRev();
+    await bdAfterChange();
   } finally { $('delGo').disabled = false; }
 };
 
@@ -1338,13 +1373,61 @@ document.addEventListener('click', async (e) => {
 });
 
 $('delSel').onclick = () => {
-  const ids = Array.prototype.slice.call(document.querySelectorAll('[data-pick]'))
-    .filter((c) => c.checked).map((c) => c.getAttribute('data-pick'));
+  const ids = listBoxes('products').filter((c) => c.checked).map((c) => c.getAttribute('data-pick'));
   if (!ids.length) { msg($('delMsg'), 'علّم على المنتجات اللي عايز تمسحها من تبويب المنتجات'); return; }
   openDel({ type: 'products', ids: ids }, 'مسح المحدد', 'هيتم مسح ' + ids.length + ' منتج وصورهم.');
 };
 
+/* ===== select-all + bulk bar ===== */
+const LISTS = {
+  products: { sec: 'tab-products', list: 'plist', attr: 'data-pick', all: 'pickAllP' },
+  cats: { sec: 'tab-cats', list: 'catlist', attr: 'data-pickc', all: 'pickAllC' },
+  brands: { sec: 'tab-brands', list: 'blist', attr: 'data-pickb', all: 'pickAllB' },
+};
+function activeList() {
+  if (!$('tab-data').hidden) return null;
+  const keys = ['products', 'cats', 'brands'];
+  for (let i = 0; i < keys.length; i++) { if (!$(LISTS[keys[i]].sec).hidden) return keys[i]; }
+  return null;
+}
+function listBoxes(name) {
+  return Array.prototype.slice.call(document.querySelectorAll('#' + LISTS[name].list + ' [' + LISTS[name].attr + ']'));
+}
+function refreshBulk() {
+  const bar = $('bulkBar');
+  const L = activeList();
+  if (!L) { bar.hidden = true; document.body.style.paddingBottom = ''; return; }
+  const boxes = listBoxes(L);
+  const n = boxes.filter((b) => b.checked).length;
+  bar.hidden = n === 0;
+  document.body.style.paddingBottom = n === 0 ? '' : '78px';
+  $('bulkCount').textContent = n + ' محدد من ' + boxes.length;
+  const all = $(LISTS[L].all);
+  if (all) { all.checked = boxes.length > 0 && n === boxes.length; all.indeterminate = n > 0 && n < boxes.length; }
+}
+function setAll(name, on) { listBoxes(name).forEach((b) => { b.checked = on; }); refreshBulk(); }
+document.addEventListener('change', (e) => {
+  const t = e.target;
+  if (!t || !t.getAttribute) return;
+  const keys = ['products', 'cats', 'brands'];
+  for (let i = 0; i < keys.length; i++) { if (t.id === LISTS[keys[i]].all) { setAll(keys[i], !!t.checked); return; } }
+  if (t.classList && t.classList.contains('pick')) refreshBulk();
+});
+$('bulkClear').onclick = () => { const L = activeList(); if (L) setAll(L, false); };
+$('bulkDel').onclick = () => {
+  const L = activeList();
+  if (!L) return;
+  const vals = listBoxes(L).filter((b) => b.checked).map((b) => b.getAttribute(LISTS[L].attr));
+  if (!vals.length) return;
+  if (L === 'products') { openDel({ type: 'products', ids: vals }, 'مسح المحدد', 'هيتم مسح ' + vals.length + ' منتج وصورهم، والباقي مش هيتلمس.'); return; }
+  if (L === 'cats') { openDel(vals.map((n) => ({ type: 'category', name: n })), 'مسح الأقسام المحددة', 'هيتم مسح ' + vals.length + ' قسم. الأقسام اللي فيها منتجات مش هتتمسح.'); return; }
+  openDel(vals.map((id) => ({ type: 'brand', id: id })), 'مسح الشركات المحددة', 'هيتم مسح ' + vals.length + ' شركة. اللي مربوطة بمنتجات مش هتتمسح.');
+};
+
 /* the tabs are plain buttons with their own onclick: hook the data tab in without touching them */
+document.querySelectorAll('.tabs button').forEach((b) => {
+  b.addEventListener('click', () => setTimeout(refreshBulk, 0));
+});
 document.querySelectorAll('.tabs button').forEach((b) => {
   if (b.getAttribute('data-tab') !== 'data') return;
   const prev = b.onclick;
