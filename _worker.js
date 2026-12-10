@@ -132,13 +132,49 @@ const cookieFor = (v) => `omda_admin=${v}; Path=/; HttpOnly; Secure; SameSite=La
 async function getCatalog(env, request) {
   const raw = await env.OMDA.get(CATALOG_KEY);
   if (raw) {
-    try { return JSON.parse(raw); } catch (e) { /* fall through */ }
+    try { return normalizeCatalog(JSON.parse(raw)); } catch (e) { /* fall through */ }
   }
   try {
     const res = await env.ASSETS.fetch(new Request(new URL('/products.json', request.url).toString()));
-    if (res.ok) return await res.json();
+    if (res.ok) return normalizeCatalog(await res.json());
   } catch (e) { /* ignore */ }
-  return { shop: {}, categories: [], products: [] };
+  return normalizeCatalog({ shop: {}, categories: [], products: [] });
+}
+
+function cleanBrand(b) {
+  const out = {
+    id: b.id || newId(),
+    name: String(b.name || '').trim().slice(0, 60),
+  };
+  if (b.desc) out.desc = String(b.desc).slice(0, 300);
+  if (b.logo) out.logo = String(b.logo).slice(0, 300);
+  return out;
+}
+
+function normalizeCatalog(cat) {
+  cat = cat && typeof cat === 'object' ? cat : {};
+  if (!Array.isArray(cat.products)) cat.products = [];
+  if (!Array.isArray(cat.categories)) cat.categories = [];
+  if (!Array.isArray(cat.brands)) cat.brands = [];
+  const byId = new Map(cat.brands.map((b) => [b.id, b]));
+  const byName = new Map(cat.brands.map((b) => [b.name, b]));
+  for (const p of cat.products) {
+    let b = p.brandId ? byId.get(p.brandId) : null;
+    if (!b) {
+      const name = String(p.company || '').trim();
+      if (!name) continue;
+      b = byName.get(name) || null;
+      if (!b) {
+        b = { id: 'b' + (cat.brands.length + 1) + Math.random().toString(36).slice(2, 5), name };
+        cat.brands.push(b);
+        byId.set(b.id, b);
+        byName.set(b.name, b);
+      }
+      p.brandId = b.id;
+    }
+    if (b && p.company !== b.name) p.company = b.name;
+  }
+  return cat;
 }
 
 async function putCatalog(env, cat) {
@@ -177,6 +213,7 @@ function cleanProduct(p) {
     out.price = isFinite(n) && n >= 0 ? Math.round(n * 100) / 100 : null;
   }
   if (typeof p.stock === 'number' && isFinite(p.stock)) out.stock = Math.max(0, Math.floor(p.stock));
+  if (p.brandId) out.brandId = String(p.brandId).slice(0, 40);
   if (p.image) out.image = String(p.image).slice(0, 300);
   if (p.note) out.note = String(p.note).slice(0, 200);
   return out;
@@ -323,6 +360,18 @@ export default {
 
           let prod = cleanProduct(body.product || {});
           if (!prod.name) return json({ ok: false, error: 'اسم المنتج مطلوب' }, 400);
+          if (prod.brandId) {
+            const brand = (cat.brands || []).find((b) => b.id === prod.brandId);
+            if (!brand) return json({ ok: false, error: 'الماركة مش موجودة، اختار من القائمة' }, 400);
+            prod.company = brand.name;
+          } else if (prod.company) {
+            let brand = (cat.brands || []).find((b) => b.name === prod.company);
+            if (!brand) {
+              brand = { id: 'b' + ((cat.brands || []).length + 1) + Math.random().toString(36).slice(2, 5), name: prod.company };
+              cat.brands.push(brand);
+            }
+            prod.brandId = brand.id;
+          }
           if (!prod.category) prod.category = cat.categories[0] || 'منتجات';
           if (!cat.categories.includes(prod.category)) cat.categories.push(prod.category);
 
@@ -379,6 +428,55 @@ export default {
           }
           await putCatalog(env, cat);
           return json({ ok: true, categories: cat.categories });
+        }
+
+        if (path === '/api/admin/brand' && method === 'POST') {
+          const body = await request.json().catch(() => ({}));
+          const cat = await getCatalog(env, request);
+          cat.brands = Array.isArray(cat.brands) ? cat.brands : [];
+          const brand = cleanBrand(body.brand || {});
+          if (!brand.name) return json({ ok: false, error: 'اسم الشركة مطلوب' }, 400);
+          const logo = body.logo;
+          if (typeof logo === 'string' && logo.startsWith('data:image/')) {
+            const b64 = logo.slice(logo.indexOf(',') + 1);
+            if (b64.length > 400000) return json({ ok: false, error: 'اللوجو كبير، جرّب صورة تانية' }, 400);
+            const iid = 'l' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+            await env.OMDA.put('img:' + iid, b64);
+            brand.logo = '/img/' + iid;
+          }
+          const at = cat.brands.findIndex((b) => b.id === brand.id);
+          const old = at >= 0 ? cat.brands[at] : null;
+          if (old) {
+            if (!brand.logo && old.logo) brand.logo = old.logo;
+            if (!brand.desc && old.desc) brand.desc = old.desc;
+            if (old.name !== brand.name) {
+              for (const p of cat.products) if (p.brandId === brand.id) p.company = brand.name;
+            }
+            if (old.logo && old.logo !== brand.logo && old.logo.startsWith('/img/')) {
+              try { await env.OMDA.delete('img:' + old.logo.slice(5)); } catch (e) {}
+            }
+            cat.brands[at] = brand;
+          } else {
+            cat.brands.push(brand);
+          }
+          await putCatalog(env, cat);
+          return json({ ok: true, brand });
+        }
+
+        if (path === '/api/admin/brand' && method === 'DELETE') {
+          const id = url.searchParams.get('id');
+          if (!id) return json({ ok: false, error: 'مفيش id' }, 400);
+          const cat = await getCatalog(env, request);
+          const at = (cat.brands || []).findIndex((b) => b.id === id);
+          if (at < 0) return json({ ok: false, error: 'الشركة مش موجودة' }, 404);
+          const used = (cat.products || []).filter((p) => p.brandId === id).length;
+          if (used) return json({ ok: false, error: 'الشركة مربوطة بـ' + used + ' صنف، غيّرهم الأول' }, 400);
+          const [gone] = cat.brands.splice(at, 1);
+          if (gone.logo && gone.logo.startsWith('/img/')) {
+            try { await env.OMDA.delete('img:' + gone.logo.slice(5)); } catch (e) {}
+          }
+          await putCatalog(env, cat);
+          return json({ ok: true });
         }
 
         if (path === '/api/admin/announcement' && method === 'POST') {
