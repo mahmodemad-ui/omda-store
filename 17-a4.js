@@ -1,0 +1,63 @@
+const SLIDES = () => [
+  { t: 'أكثر من 70 صنف في مكان واحد', s: 'مساحيق • مطهرات • ورقيات • عناية شخصية', cta: 'اتفرج على المنتجات', act: 'grid' },
+  { t: 'استلام من المحل فقط', s: ((DATA.shop && DATA.shop.address) || 'الدبايبة • الشارع العمومي • بركة السبع'), cta: 'اطلب على واتساب', act: 'wa' },
+  { t: 'مش لاقي صنف؟', s: 'كلّمنا على واتساب ونشوفهولك', cta: 'كلّمنا دلوقتي', act: 'wa' }
+];
+function renderHome() {
+  const brands = (DATA.brands || []).slice().sort((a, b) => (b.count || 0) - (a.count || 0));
+  const counts = {};
+  DATA.products.forEach((p) => { if (p.brandId) counts[p.brandId] = (counts[p.brandId] || 0) + 1; });
+  brands.forEach((b) => { b.count = counts[b.id] || 0; });
+  const topBrands = brands.filter((b) => b.count > 0).slice(0, 12);
+  const withLogos = brands.filter((b) => b.logo).slice(0, 10);
+
+  let h = '';
+  h += '<section class="hero"><div class="track" id="heroTrack">' + SLIDES().map((s, i) =>
+    '<div class="slide' + (i % 2 ? ' alt' : '') + '"><h2>' + esc(s.t) + '</h2><p>' + esc(s.s) + '</p>' +
+    '<button class="cta" data-hero="' + s.act + '">' + esc(s.cta) + '</button></div>').join('') +
+    '</div><div class="dots" id="heroDots">' + SLIDES().map((_, i) => '<i' + (i ? '' : ' class="on"') + '></i>').join('') + '</div></section>';
+
+  h += '<div class="shead"><h3>العلامات التجارية</h3><span class="more" data-gobrands="1">الكل <i>‹</i></span></div>';
+  h += '<div class="brands" id="brandRow">' +
+    '<button class="brand all' + (brand === '' ? ' on' : '') + '" data-brand=""><span class="c"><span>الكل</span></span><small>كل الماركات</small></button>' +
+    topBrands.map((b) => '<button class="brand' + (brand === b.id ? ' on' : '') + '" data-brand="' + esc(b.id) + '">' +
+      '<span class="c">' + (b.logo ? '<img src="' + esc(b.logo) + '" alt="" loading="lazy">' : '<span>' + esc(b.name) + '</span>') + '</span>' +
+      '<small>' + esc(b.name) + '</small></button>').join('') +
+  '</div>';
+
+  h += '<div class="shead"><h3>الأقسام</h3><span class="more" data-gocats="1">الكل <i>‹</i></span></div>';
+  h += '<div class="blobs">' + (DATA.categories || []).map((c) => {
+    const ps = DATA.products.filter((p) => p.category === c && p.image).slice(0, 2);
+    const im = (DATA.catImages || {})[c];
+    let inner = '';
+    if (im) inner += '<img class="a" src="' + esc(im) + '" alt="" loading="lazy">';
+    ps.forEach((p, i) => { inner += '<img class="' + (im ? 'b2' : (i ? 'b2' : 'a')) + '" data-pid="' + esc(p.id) + '" alt="" loading="lazy">'; });
+    if (!inner) inner = '<span class="ph">' + esc(c) + '</span>';
+    return '<button class="blob" data-c="' + esc(c) + '"><span class="b">' + inner + '</span><small>' + esc(c) + '</small></button>';
+  }).join('') + '</div>';
+
+  if (withLogos.length) {
+    h += '<div class="shead"><h3>استكشف بالعلامات التجارية</h3></div>';
+    h += '<div class="logos">' + withLogos.map((b) =>
+      '<button class="logo-chip" data-brand="' + esc(b.id) + '">' + (b.logo ? '<img src="' + esc(b.logo) + '" alt="' + esc(b.name) + '">' : esc(b.name)) + '</button>').join('') + '</div>';
+  }
+
+  const q = norm(term.trim());
+  const list = DATA.products.filter((p) => {
+    if (brand && p.brandId !== brand) return false;
+    if (cat !== 'الكل' && p.category !== cat) return false;
+    if (q && !norm(p.name + ' ' + (p.company || '') + ' ' + (p.category || '')).includes(q)) return false;
+    return true;
+  });
+
+  const title = q ? 'نتايج البحث' : (brand ? (brandById(brand) || {}).name || 'منتجات' : (cat === 'الكل' ? 'كل المنتجات' : cat));
+  h += '<div class="shead"><h3>' + esc(title) + '</h3><span class="more">' + list.length + ' منتج</span></div>';
+  h += '<div class="grid" id="grid">' + list.map(cardHTML).join('') + '</div>';
+  if (!list.length) {
+    h += '<div class="empty"><div class="ic">🔍</div><b>مفيش نتايج للبحث ده</b>' +
+      '<p>جرّب كلمة تانية، أو كلّمنا على واتساب ونشوفهولك.</p>' +
+      '<a class="btn" href="' + wa('السلام عليكم، بدور على صنف مش لاقيه في المتجر') + '" target="_blank" rel="noopener">كلّمنا على واتساب</a></div>';
+  }
+  $('view').innerHTML = h;
+  wireHero(); observeImages(); observeReveal();
+}
