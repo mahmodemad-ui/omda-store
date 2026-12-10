@@ -49,24 +49,21 @@ function phInitial(p) {
 }
 function phImageFor(p) {
   const b = brandById(p.brandId);
-  if (b && b.logo) return b.logo;
-  const ci = DATA.catImages || {};
+  return (b && b.logo) || '';
+}
+function phLabel(p) {
   const cm = (DATA.catMap || {})[p.id] || null;
-  const sub = (cm && cm[1]) || p.sub || '';
-  const main = (cm && cm[0]) || p.category || '';
-  if (sub && ci[sub]) return ci[sub];
-  if (ci[main]) return ci[main];
-  return '';
+  return (cm && (cm[1] || cm[0])) || p.sub || p.category || '';
 }
 function phPlaceholder(p) {
   const src = phImageFor(p);
+  const tag = '<span class="phtag" style="position:absolute;top:8px;left:50%;transform:translateX(-50%);z-index:2;background:rgba(15,23,42,.62);color:#fff;font-size:10px;line-height:1;padding:3px 7px;border-radius:99px;white-space:nowrap;opacity:1">صورة مؤقتة</span>';
   if (src) {
     return '<img class="phimg" src="' + esc(src) + '" alt="" loading="lazy" decoding="async" ' +
-      'style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain;padding:14%;background:#fff;opacity:1">';
+      'style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain;padding:14%;background:#fff;opacity:1">' + tag;
   }
-  return '<div class="phb" aria-hidden="true" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;' +
-    'background:linear-gradient(160deg,rgba(14,165,233,.18),rgba(14,165,233,.05));color:#0EA5E9;' +
-    'font-weight:800;font-size:34px;line-height:1;letter-spacing:-1px;user-select:none">' + esc(phInitial(p)) + '</div>';
+  return '<div class="phn" aria-hidden="true" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:24px 14px 14px;' +
+    'background:linear-gradient(160deg,#e8f4fc,#f6fbff);color:#0284C7;font-weight:800;font-size:15px;line-height:1.4">' + esc(phLabel(p)) + '</div>' + tag;
 }
 function cardHTML(p) {
   const out = p.stock === 0;
