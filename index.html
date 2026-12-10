@@ -39,6 +39,9 @@ button{font-family:inherit;cursor:pointer;color:inherit}
 .search svg{width:18px;height:18px;stroke:#38BDF8;fill:none;stroke-width:2.1;stroke-linecap:round;flex:none}
 .search input{border:0;background:transparent;color:var(--ink);font-family:inherit;font-size:14px;font-weight:500;width:100%;outline:none}
 .search input::placeholder{color:var(--muted);font-weight:400}
+.ann{max-width:520px;margin:10px auto 0;display:flex;gap:10px;align-items:center;background:linear-gradient(120deg,#E0F2FE,#F0F9FF);border:1px solid #BAE6FD;border-radius:16px;padding:11px 14px;font-size:13px;font-weight:600;color:#075985;margin-left:16px;margin-right:16px}
+.ann b{background:#38BDF8;color:#fff;font-size:11px;font-weight:800;padding:3px 9px;border-radius:8px;flex:none}
+.ann a{color:#0369A1;font-weight:800;text-decoration:underline}
 .hero{margin:16px 0 8px;background:linear-gradient(160deg,#F0F9FF,#FFFFFF 70%);border:1px solid var(--line);border-radius:28px;padding:24px;box-shadow:var(--sh);position:relative;overflow:hidden;color:var(--ink)}
 .hero:after{content:"";position:absolute;inset:-40px -30px auto auto;width:180px;height:180px;border-radius:50%;background:radial-gradient(circle,#BAE6FD,rgba(186,230,253,0));opacity:.85}
 .hero b{display:block;font-size:27px;font-weight:800;line-height:1.25;letter-spacing:-.4px;position:relative}
@@ -171,6 +174,8 @@ button{font-family:inherit;cursor:pointer;color:inherit}
     <input id="q" type="search" placeholder="دور على صنف بسرعة" autocomplete="off">
   </label>
 </header>
+
+<div id="annSlot"></div>
 
 <main id="view" class="wrap"></main>
 
@@ -444,6 +449,17 @@ $('q').addEventListener('input', (e)=>{ term=e.target.value.trim(); if(tab!=='ho
 if('serviceWorker' in navigator) window.addEventListener('load', ()=>{ navigator.serviceWorker.register('sw.js').catch(()=>{}); });
 function iosNoPrompt(){ return /iphone|ipad|ipod/i.test(navigator.userAgent) && !window.matchMedia('(display-mode: standalone)').matches; }
 window.addEventListener('beforeinstallprompt',(e)=>{ e.preventDefault(); installEvt=e; if(tab==='me') render(); });
+async function loadAnn(){
+  try{
+    const r = await fetch('/api/announcement',{cache:'no-cache'}); if(!r.ok) return;
+    const a = await r.json(); if(!a || !a.active || !a.text) return;
+    if(a.until && new Date(a.until+'T23:59:59') < new Date()) return;
+    const el=document.createElement('div'); el.className='ann';
+    el.innerHTML='<b>عرض</b><div>'+esc(a.text)+(a.link? ' <a href="'+esc(a.link)+'" target="_blank" rel="noopener">اعرف أكتر</a>':'')+'</div>';
+    const slot=$('annSlot'); slot.innerHTML=''; slot.appendChild(el);
+  }catch(e){}
+}
+loadAnn();
 load();
 </script>
 </body>
