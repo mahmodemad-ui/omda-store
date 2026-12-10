@@ -25,16 +25,38 @@ function renderHome() {
       '<small>' + esc(b.name) + '</small></button>').join('') +
   '</div>';
 
+  const cmap = DATA.catMap || {};
+  const mainOf = (p) => (cmap[p.id] && cmap[p.id][0]) || p.category || '';
+  const subOf = (p) => (cmap[p.id] && cmap[p.id][1]) || '';
+  const catOf = (p) => subOf(p) || p.category || '';
+  const catCount = (n) => DATA.products.filter((p) => catOf(p) === n).length;
+  const TREE = Array.isArray(DATA.catsTree) ? DATA.catsTree : null;
+  const tileHTML = (n, c) => {
+    const im = (DATA.catImages || {})[n];
+    const inner = im ? '<img class="a" src="' + esc(im) + '" alt="" loading="lazy">' : '<span class="ph">' + esc(n) + '</span>';
+    return '<button class="blob' + (c ? '' : ' soon') + '"' + (c ? ' data-c="' + esc(n) + '"' : '') + '><span class="b">' + inner + '</span><small>' + esc(n) + '</small>' + (c ? '' : '<em class="soonb">قريباً</em>') + '</button>';
+  };
   h += '<div class="shead"><h3>الأقسام</h3><span class="more" data-gocats="1">الكل <i>‹</i></span></div>';
-  h += '<div class="blobs">' + (DATA.categories || []).map((c) => {
-    const ps = DATA.products.filter((p) => p.category === c && p.image).slice(0, 2);
-    const im = (DATA.catImages || {})[c];
-    let inner = '';
-    if (im) inner += '<img class="a" src="' + esc(im) + '" alt="" loading="lazy">';
-    ps.forEach((p, i) => { inner += '<img class="' + (im ? 'b2' : (i ? 'b2' : 'a')) + '" data-pid="' + esc(p.id) + '" alt="" loading="lazy">'; });
-    if (!inner) inner = '<span class="ph">' + esc(c) + '</span>';
-    return '<button class="blob" data-c="' + esc(c) + '"><span class="b">' + inner + '</span><small>' + esc(c) + '</small></button>';
-  }).join('') + '</div>';
+  if (TREE && TREE.length) {
+    h += TREE.map((g) => {
+      const subs = (g.subs || []).map((n) => ({ n: n, c: catCount(n) }));
+      const ordered = subs.filter((x) => x.c > 0).concat(subs.filter((x) => x.c === 0));
+      const tot = subs.reduce((x, y) => x + y.c, 0);
+      return '<div class="cgrp"><button class="cgh" data-c="' + esc(g.name) + '"><b>' + esc(g.name) + '</b><span>' + (tot ? num(tot) + ' صنف' : 'قريباً') + '</span></button>' +
+        '<div class="blobs">' + ordered.map((x) => tileHTML(x.n, x.c)).join('') + '</div></div>';
+    }).join('');
+  } else {
+    h += '<div class="shead"><h3>الأقسام</h3><span class="more" data-gocats="1">الكل <i>‹</i></span></div>';
+    h += '<div class="blobs">' + (DATA.categories || []).map((c) => {
+      const ps = DATA.products.filter((p) => p.category === c && p.image).slice(0, 2);
+      const im = (DATA.catImages || {})[c];
+      let inner = '';
+      if (im) inner += '<img class="a" src="' + esc(im) + '" alt="" loading="lazy">';
+      ps.forEach((p, i) => { inner += '<img class="' + (im ? 'b2' : (i ? 'b2' : 'a')) + '" data-pid="' + esc(p.id) + '" alt="" loading="lazy">'; });
+      if (!inner) inner = '<span class="ph">' + esc(c) + '</span>';
+      return '<button class="blob" data-c="' + esc(c) + '"><span class="b">' + inner + '</span><small>' + esc(c) + '</small></button>';
+    }).join('') + '</div>';
+  }
 
   if (withLogos.length) {
     h += '<div class="shead"><h3>استكشف بالعلامات التجارية</h3></div>';
@@ -45,7 +67,7 @@ function renderHome() {
   const q = norm(term.trim());
   const list = DATA.products.filter((p) => {
     if (brand && p.brandId !== brand) return false;
-    if (cat !== 'الكل' && p.category !== cat) return false;
+    if (cat !== 'الكل' && mainOf(p) !== cat && subOf(p) !== cat) return false;
     if (q && !norm(p.name + ' ' + (p.company || '') + ' ' + (p.category || '')).includes(q)) return false;
     return true;
   });

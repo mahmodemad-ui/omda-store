@@ -54,7 +54,7 @@ document.addEventListener('click', (e) => {
     return;
   }
   const bb = t.closest('[data-brand]'); if (bb) { brand = bb.dataset.brand; cat = 'الكل'; setTab('home'); return; }
-  const cb = t.closest('[data-c]'); if (cb) { cat = cb.dataset.c; brand = ''; setTab('home'); setTimeout(() => { const g = document.querySelector('#view .grid'); if (g) g.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 60); return; }
+  const cb = t.closest('[data-c], .blob.soon'); if (cb) { if (cb.classList.contains('soon') || !cb.dataset.c) { toast('القسم ده قريباً'); return; } cat = cb.dataset.c; brand = ''; setTab('home'); setTimeout(() => { const g = document.querySelector('#view .grid'); if (g) g.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 60); return; }
   const hb = t.closest('[data-hero]'); if (hb) { if (hb.dataset.hero === 'wa') location.href = wa('السلام عليكم'); else { const g = document.querySelector('#view .grid'); if (g) g.scrollIntoView({ behavior: 'smooth' }); } return; }
   const gb = t.closest('[data-gobrands]'); if (gb) { document.getElementById('brandRow').scrollIntoView({ behavior: 'smooth' }); return; }
   const gc = t.closest('[data-gocats]'); if (gc) { const b = document.querySelector('.blobs'); if (b) b.scrollIntoView({ behavior: 'smooth' }); return; }
