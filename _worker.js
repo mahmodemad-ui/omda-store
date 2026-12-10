@@ -233,10 +233,6 @@ export default {
         return json({ ok: false, error: 'مش معروف' }, 404);
       }
 
-      if ((path === '/admin' || path === '/admin/') && method === 'GET') {
-        return env.ASSETS.fetch(new Request(new URL('/admin.html', request.url).toString(), request));
-      }
-
       if (path.startsWith('/img/') && method === 'GET') {
         const id = path.slice(5);
         const b64 = await env.OMDA.get('img:' + id);
