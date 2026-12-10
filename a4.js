@@ -9,7 +9,7 @@ function renderHome() {
   DATA.products.forEach((p) => { if (p.brandId) counts[p.brandId] = (counts[p.brandId] || 0) + 1; });
   brands.forEach((b) => { b.count = counts[b.id] || 0; });
   const topBrands = brands.filter((b) => b.count > 0).slice(0, 12);
-  const withLogos = brands.filter((b) => b.logo).slice(0, 10);
+  const withLogos = brands.filter((b) => b.logo).sort((a, b) => ((b.count > 0) - (a.count > 0)) || (b.count - a.count)).slice(0, 40);
 
   let h = '';
   h += '<section class="hero"><div class="track" id="heroTrack">' + SLIDES().map((s, i) =>
@@ -54,9 +54,16 @@ function renderHome() {
   h += '<div class="shead"><h3>' + esc(title) + '</h3><span class="more">' + list.length + ' منتج</span></div>';
   h += '<div class="grid" id="grid">' + list.map(cardHTML).join('') + '</div>';
   if (!list.length) {
-    h += '<div class="empty"><div class="ic">🔍</div><b>مفيش نتايج للبحث ده</b>' +
-      '<p>جرّب كلمة تانية، أو كلّمنا على واتساب ونشوفهولك.</p>' +
-      '<a class="btn" href="' + wa('السلام عليكم، بدور على صنف مش لاقيه في المتجر') + '" target="_blank" rel="noopener">كلّمنا على واتساب</a></div>';
+    const bnm = brand ? ((brandById(brand) || {}).name || '') : '';
+    if (brand) {
+      h += '<div class="empty"><div class="ic">🏷️</div><b>لسه مفيش منتجات في الماركة دي</b>' +
+        '<p>' + (bnm ? 'ماركة ' + esc(bnm) + ' لسه فاضية. ' : '') + 'لو محتاج صنف منها، كلّمنا على واتساب ونشوفهولك.</p>' +
+        '<a class="btn" href="' + wa('السلام عليكم، عايز أعرف منتجات ماركة ' + bnm) + '" target="_blank" rel="noopener">كلّمنا على واتساب</a></div>';
+    } else {
+      h += '<div class="empty"><div class="ic">🔍</div><b>مفيش نتايج للبحث ده</b>' +
+        '<p>جرّب كلمة تانية، أو كلّمنا على واتساب ونشوفهولك.</p>' +
+        '<a class="btn" href="' + wa('السلام عليكم، بدور على صنف مش لاقيه في المتجر') + '" target="_blank" rel="noopener">كلّمنا على واتساب</a></div>';
+    }
   }
   $('view').innerHTML = h;
   wireHero(); observeImages(); observeReveal();
