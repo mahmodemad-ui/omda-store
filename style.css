@@ -83,7 +83,7 @@ main{padding-top:calc(var(--hdr) + 62px)}
   display:grid;place-items:center;overflow:hidden;border:1px solid var(--line);transition:transform .18s}
 .brand:active .c{transform:scale(.95)}
 .brand .c img{width:100%;height:100%;object-fit:contain;padding:8px}
-.brand .c span{font-weight:800;color:var(--nav);font-size:17px}
+.brand .c span{font-weight:800;color:var(--nav);font-size:10.5px;line-height:1.25;padding:0 7px;text-align:center;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .brand.on .c{outline:2px solid var(--nav);outline-offset:1px}
 .brand small{display:block;font-size:11.5px;color:var(--ink2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .brand.all .c{background:var(--nav);color:var(--yel)}
