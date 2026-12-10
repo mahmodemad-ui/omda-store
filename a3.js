@@ -47,7 +47,19 @@ function phInitial(p) {
   const s = String((p && (p.company || p.name)) || '').trim();
   return (s.charAt(0) || '؟').toUpperCase();
 }
+function phImageFor(p) {
+  const b = brandById(p.brandId);
+  if (b && b.logo) return b.logo;
+  const cm = (DATA.catMap || {})[p.id] || null;
+  const main = p.sub ? (p.category || '') : ((cm && cm[0]) || p.category || '');
+  return (DATA.catImages || {})[main] || '';
+}
 function phPlaceholder(p) {
+  const src = phImageFor(p);
+  if (src) {
+    return '<img class="phimg" src="' + esc(src) + '" alt="" loading="lazy" decoding="async" ' +
+      'style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain;padding:14%;background:#fff">';
+  }
   return '<div class="phb" aria-hidden="true" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;' +
     'background:linear-gradient(160deg,rgba(14,165,233,.18),rgba(14,165,233,.05));color:#0EA5E9;' +
     'font-weight:800;font-size:34px;line-height:1;letter-spacing:-1px;user-select:none">' + esc(phInitial(p)) + '</div>';
