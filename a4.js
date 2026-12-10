@@ -33,14 +33,15 @@ function renderHome() {
   const TREE = Array.isArray(DATA.catsTree) ? DATA.catsTree : null;
   const tileHTML = (n, c) => {
     let im = (DATA.catImages || {})[n] || '';
+    let lazy = '';
     if (!im && c) {
       const cands = DATA.products.filter((x) => catOf(x) === n && x.image);
       const direct = cands.filter((x) => /^(https?:|\/img\/|data:)/.test(String(x.image)));
-      const fp = direct[0] || cands[0];
-      if (fp) im = srcOf(fp);
-      if (!im) { const b = brandById(fp ? fp.brandId : (cands[0] || {}).brandId); if (b && b.logo) im = b.logo; }
+      if (direct[0]) im = String(direct[0].image);
+      else if (cands[0]) lazy = cands[0].id;
+      if (!im && !lazy && cands[0]) { const b = brandById(cands[0].brandId); if (b && b.logo) im = b.logo; }
     }
-    const inner = im ? '<img class="a" src="' + esc(im) + '" alt="" loading="lazy">' : '<span class="ph">' + esc(n) + '</span>';
+    const inner = im ? '<img class="a" src="' + esc(im) + '" alt="" loading="lazy">' : (lazy ? '<img class="a" data-pid="' + esc(lazy) + '" alt="" loading="lazy">' : '<span class="ph">' + esc(n) + '</span>');
     return '<button class="blob' + (c ? '' : ' soon') + '"' + (c ? ' data-c="' + esc(n) + '"' : '') + '><span class="b">' + inner + '</span><small>' + esc(n) + '</small>' + (c ? '' : '<em class="soonb">قريباً</em>') + '</button>';
   };
   h += '<div class="shead"><h3>الأقسام</h3><span class="more" data-gocats="1">الكل <i>‹</i></span></div>';
