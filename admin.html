@@ -114,6 +114,7 @@ dialog::backdrop{background:rgba(10,30,36,.5)}
     <button data-tab="brands">الشركات</button>
     <button data-tab="stock">المخزون <span id="stockCount"></span></button>
     <button data-tab="ann">الإعلان</button>
+    <button data-tab="deliv">التوصيل</button>
     <button data-tab="import">استيراد</button>
   </div>
   <section id="tab-products">
@@ -196,6 +197,25 @@ dialog::backdrop{background:rgba(10,30,36,.5)}
       <p class="muted" style="margin:12px 0 0">الإعلان بيظهر فوق المتجر تحت اسم المحل، وبيختفي لوحده بعد التاريخ اللي تحطه.</p>
     </div>
   </section>
+  <section id="tab-deliv" hidden>
+    <div class="card">
+      <h3 style="margin:0 0 8px">التوصيل</h3>
+      <p class="muted" style="margin:0 0 12px">لما يكون شغال، المتجر بيورّي رسوم التوصيل والحد الأدنى في السلة. لما تقفله، التوصيل بيختفي خالص ويفضل «استلام من المحل فقط».</p>
+      <label style="display:flex;gap:10px;align-items:center;margin-bottom:14px">
+        <input id="dEnabled" type="checkbox" style="width:auto">
+        <span><b>التوصيل شغال</b></span>
+      </label>
+      <label for="dFee">رسوم التوصيل (جنيه)</label>
+      <input id="dFee" type="number" inputmode="decimal" min="0" step="0.5" placeholder="مثال: 15">
+      <label for="dMin">أقل قيمة للطلب (جنيه)</label>
+      <input id="dMin" type="number" inputmode="decimal" min="0" step="5" placeholder="مثال: 100">
+      <label for="dNote">ملاحظة تظهر للعميل (اختياري)</label>
+      <input id="dNote" type="text" maxlength="120" placeholder="مثال: التوصيل داخل بركة السبع خلال 24 ساعة">
+      <div style="height:12px"></div>
+      <button id="saveDelivBtn" style="width:100%">حفظ إعدادات التوصيل</button>
+      <div id="delivMsg" class="msg"></div>
+    </div>
+  </section>
 </div>
 
 <dialog id="cdlg">
@@ -239,6 +259,10 @@ dialog::backdrop{background:rgba(10,30,36,.5)}
       <div><label for="f_stock">الكمية المتاحة</label><input id="f_stock" type="number" inputmode="numeric" min="0" placeholder="فاضية = مش متتبع"></div>
       <div><label for="f_min">الحد الأدنى</label><input id="f_min" type="number" inputmode="numeric" min="0" placeholder="3"></div>
     </div>
+    <label style="margin-top:16px">وحدات البيع (اختياري)</label>
+    <div style="font-size:12.5px;color:#5A6B7B;margin:2px 0 8px;line-height:1.6">زود الوحدة وسعرها لو الصنف بيتباع بأكتر من وحدة — مثال: ثمن 12.5، ربع 25، نص 50، كيلو 100. السعر الأساسي اللي فوق بيفضل للوحدة الأساسية، ولو مفيش سعر أساسي هيتحسب من الوحدات.</div>
+    <div id="f_units" style="display:flex;flex-direction:column;gap:8px"></div>
+    <div id="f_unitQuick" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px"></div>
     <label for="f_img">صورة المنتج</label>
     <input id="f_img" type="file" accept="image/*">
     <img id="f_prev" class="preview" alt="">
@@ -278,6 +302,56 @@ dialog::backdrop{background:rgba(10,30,36,.5)}
 const imgSrc = (k) => (window.OMDA_IMG && window.OMDA_IMG[k]) || k;
 const $ = (id) => document.getElementById(id);
 let CAT = {products:[], categories:[]}, editing = null, pendingImage = null;
+
+/* ===== وحدات البيع ===== */
+function unitRow(lab, price) {
+  const d = document.createElement('div');
+  d.className = 'urow';
+  d.style.cssText = 'display:flex;gap:8px;align-items:center';
+  const i1 = document.createElement('input');
+  i1.type = 'text'; i1.placeholder = 'الوحدة (مثال: ثمن)'; i1.style.flex = '1.2'; i1.value = lab ? String(lab) : '';
+  const i2 = document.createElement('input');
+  i2.type = 'number'; i2.inputMode = 'decimal'; i2.step = '0.25'; i2.min = '0'; i2.placeholder = 'السعر'; i2.style.flex = '1';
+  if (typeof price === 'number' && isFinite(price)) i2.value = price;
+  const del = document.createElement('button');
+  del.type = 'button'; del.className = 'ghost'; del.textContent = 'حذف'; del.style.cssText = 'flex:0 0 auto;padding:8px 10px';
+  del.onclick = () => d.remove();
+  d.appendChild(i1); d.appendChild(i2); d.appendChild(del);
+  return d;
+}
+function fillUnits(list) {
+  const box = $('f_units'); if (!box) return;
+  box.innerHTML = '';
+  (Array.isArray(list) ? list : []).forEach((u) => box.appendChild(unitRow(u && u.u, u && u.p)));
+}
+function collectUnits() {
+  const out = [];
+  const box = $('f_units'); if (!box) return out;
+  const rows = box.querySelectorAll('.urow');
+  for (let i = 0; i < rows.length; i++) {
+    const ins = rows[i].querySelectorAll('input');
+    const lab = (ins[0].value || '').trim();
+    const raw = ins[1].value;
+    if (!lab) continue;
+    const v = Number(raw);
+    if (raw === '' || !isFinite(v) || v < 0) continue;
+    out.push({ u: lab.slice(0, 20), p: Math.round(v * 100) / 100 });
+  }
+  return out;
+}
+(function buildUnitQuick() {
+  const box = $('f_unitQuick'); if (!box) return;
+  ['ثمن', 'ربع', 'نص', 'كيلو'].forEach((lab) => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'ghost'; b.textContent = '+ ' + lab; b.style.cssText = 'padding:8px 12px;font-size:13px';
+    b.onclick = () => { $('f_units').appendChild(unitRow(lab, null)); };
+    box.appendChild(b);
+  });
+  const b2 = document.createElement('button');
+  b2.type = 'button'; b2.className = 'ghost'; b2.textContent = '+ وحدة تانية'; b2.style.cssText = 'padding:8px 12px;font-size:13px';
+  b2.onclick = () => { $('f_units').appendChild(unitRow('', null)); };
+  box.appendChild(b2);
+})();
 
 async function api(path, opts) {
   opts = opts || {};
@@ -484,6 +558,7 @@ function openForm(p) {
   $('f_unit').value = (p && p.unit) || 'قطعة';
   $('f_stock').value = (p && typeof p.stock === 'number') ? p.stock : '';
   $('f_min').value = (p && typeof p.minStock === 'number') ? p.minStock : '';
+  fillUnits(p && p.units);
   fillCats();
   if (p && p.category) {
     if (CAT.categories.indexOf(p.category) < 0) { CAT.categories.push(p.category); fillCats(); }
@@ -543,6 +618,8 @@ async function save() {
     minStock: $('f_min').value === '' ? undefined : Number($('f_min').value),
     image: editing ? editing.image : undefined
   };
+  const uu = collectUnits();
+  p.units = uu;
   $('saveBtn').disabled = true;
   msg($('formMsg'), 'بيتحفظ...', 'ok');
   try {
@@ -817,6 +894,8 @@ document.querySelectorAll('.tabs button').forEach((b) => {
     $('tab-stock').hidden = t !== 'stock';
     $('tab-brands').hidden = t !== 'brands';
     $('tab-import').hidden = t !== 'import';
+    $('tab-deliv').hidden = t !== 'deliv';
+    if (t === 'deliv') loadDeliv();
     if (t === 'stock') renderStock();
     if (t === 'cats') renderCats();
     if (t === 'brands') renderBrands();
@@ -934,6 +1013,34 @@ $('f_img').onchange = async (e) => {
 };
 
 boot();
+
+/* ===== delivery settings ===== */
+async function loadDeliv() {
+  try {
+    const d = await api('/api/delivery');
+    $('dEnabled').checked = !!d.enabled;
+    $('dFee').value = (typeof d.fee === 'number') ? d.fee : '';
+    $('dMin').value = (typeof d.min === 'number') ? d.min : '';
+    $('dNote').value = d.note || '';
+  } catch (e) { msg($('delivMsg'), e.message, 'err'); }
+}
+$('saveDelivBtn').onclick = async () => {
+  const btn = $('saveDelivBtn');
+  btn.disabled = true;
+  try {
+    const r = await api('/api/admin/delivery', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        enabled: $('dEnabled').checked,
+        fee: Number($('dFee').value) || 0,
+        min: Number($('dMin').value) || 0,
+        note: $('dNote').value || '',
+      }),
+    });
+    msg($('delivMsg'), r.delivery.enabled ? 'اتحفظ ✓ التوصيل شغال دلوقتي على المتجر' : 'اتحفظ ✓ التوصيل مقفول — المتجر هيورّي استلام من المحل بس', 'ok');
+  } catch (e) { msg($('delivMsg'), e.message, 'err'); }
+  finally { btn.disabled = false; }
+};
 </script>
 </body>
 </html>
