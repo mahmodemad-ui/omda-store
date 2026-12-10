@@ -62,7 +62,7 @@ function phPlaceholder(p) {
   const src = phImageFor(p);
   if (src) {
     return '<img class="phimg" src="' + esc(src) + '" alt="" loading="lazy" decoding="async" ' +
-      'style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain;padding:14%;background:#fff">';
+      'style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain;padding:14%;background:#fff;opacity:1">';
   }
   return '<div class="phb" aria-hidden="true" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;' +
     'background:linear-gradient(160deg,rgba(14,165,233,.18),rgba(14,165,233,.05));color:#0EA5E9;' +
