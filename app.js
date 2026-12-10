@@ -85,7 +85,37 @@ $('clear').onclick=()=>{cart={};save();render()};
 window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();deferred=e;$('install').hidden=false});
 $('install').onclick=async()=>{if(!deferred)return;deferred.prompt();await deferred.userChoice;deferred=null;$('install').hidden=true};
 $('grid').innerHTML='<div class="sk"></div>'.repeat(4);
-fetch('products.json',{cache:'no-cache'}).then(r=>r.json()).then(d=>{
+async function loadCatalog(){
+  try{
+    const r=await fetch('/api/products',{cache:'no-cache'});
+    if(r.ok){const d=await r.json();if(d&&d.products&&d.products.length)return d}
+  }catch(e){}
+  const r2=await fetch('products.json',{cache:'no-cache'});
+  return await r2.json();
+}
+async function showAnnouncement(){
+  try{
+    const r=await fetch('/api/announcement',{cache:'no-cache'});
+    if(!r.ok)return;
+    const a=await r.json();
+    if(!a||!a.active||!a.text)return;
+    if(a.until){const end=new Date(a.until+'T23:59:59');if(!isNaN(end.getTime())&&Date.now()>end.getTime())return}
+    const bar=document.createElement('div');
+    bar.id='omda-ann';
+    bar.style.cssText='background:linear-gradient(135deg,#06D6A0,#0f9b78);color:#06302a;padding:12px 14px;text-align:center;font-weight:700;font-size:15px;line-height:1.45;position:relative;z-index:6;border-bottom:1px solid rgba(0,0,0,.06)';
+    const span=document.createElement('span');
+    span.textContent=a.text;
+    if(a.link){
+      const link=document.createElement('a');
+      link.href=a.link;link.target='_blank';link.rel='noopener';
+      link.style.cssText='color:#06302a;text-decoration:underline;text-underline-offset:2px';
+      link.appendChild(span);bar.appendChild(link);
+    } else bar.appendChild(span);
+    document.body.insertBefore(bar,document.body.firstChild);
+  }catch(e){}
+}
+showAnnouncement();
+loadCatalog().then(d=>{
   DATA=d;const s=d.shop;
   $('shopName').textContent=s.name;$('tagline').textContent=s.tagline;$('addr').textContent=s.address;$('note').textContent=s.note;
   if(s.since)$('since').textContent='من '+s.since;
@@ -93,5 +123,5 @@ fetch('products.json',{cache:'no-cache'}).then(r=>r.json()).then(d=>{
   $('map').href=s.maps||'#';
   Object.keys(cart).forEach(i=>{if(!byId(i))delete cart[i]});
   cats();render();
-});
+}).catch(()=>{$('grid').innerHTML='<div class="muted" style="padding:24px;text-align:center">مش قادر أحمّل المنتجات دلوقتي، جرّب تحديث الصفحة.</div>'});
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
