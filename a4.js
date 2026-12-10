@@ -8,22 +8,25 @@ function renderHome() {
   const counts = {};
   DATA.products.forEach((p) => { if (p.brandId) counts[p.brandId] = (counts[p.brandId] || 0) + 1; });
   brands.forEach((b) => { b.count = counts[b.id] || 0; });
-  const topBrands = brands.filter((b) => b.count > 0).slice(0, 12);
+  const topBrands = brands.filter((b) => b.count > 0).concat(brands.filter((b) => !b.count && b.logo)).slice(0, 12);
   const withLogos = brands.filter((b) => b.logo).sort((a, b) => ((b.count > 0) - (a.count > 0)) || (b.count - a.count)).slice(0, 40);
 
   let h = '';
+  if (DATA.offline) h += '<div class="offbar">مفيش نت دلوقتي — اللي بتشوفه نسخة محفوظة. <button onclick="location.reload()">حدّث</button></div>';
   h += '<section class="hero"><div class="track" id="heroTrack">' + SLIDES().map((s, i) =>
     '<div class="slide' + (i % 2 ? ' alt' : '') + '"><h2>' + esc(s.t) + '</h2><p>' + esc(s.s) + '</p>' +
     '<button class="cta" data-hero="' + s.act + '">' + esc(s.cta) + '</button></div>').join('') +
     '</div><div class="dots" id="heroDots">' + SLIDES().map((_, i) => '<i' + (i ? '' : ' class="on"') + '></i>').join('') + '</div></section>';
 
-  h += '<div class="shead"><h3>العلامات التجارية</h3><span class="more" data-gobrands="1">الكل <i>‹</i></span></div>';
-  h += '<div class="brands" id="brandRow">' +
-    '<button class="brand all' + (brand === '' ? ' on' : '') + '" data-brand=""><span class="c"><span>الكل</span></span><small>كل الماركات</small></button>' +
-    topBrands.map((b) => '<button class="brand' + (brand === b.id ? ' on' : '') + '" data-brand="' + esc(b.id) + '">' +
-      '<span class="c">' + (b.logo ? '<img src="' + esc(b.logo) + '" alt="" loading="lazy">' : '<span>' + esc(b.name) + '</span>') + '</span>' +
-      '<small>' + esc(b.name) + '</small></button>').join('') +
-  '</div>';
+  if (topBrands.length) {
+    h += '<div class="shead"><h3>العلامات التجارية</h3><span class="more" data-gobrands="1">الكل <i>‹</i></span></div>';
+    h += '<div class="brands" id="brandRow">' +
+      '<button class="brand all' + (brand === '' ? ' on' : '') + '" data-brand=""><span class="c"><span>الكل</span></span><small>كل الماركات</small></button>' +
+      topBrands.map((b) => '<button class="brand' + (brand === b.id ? ' on' : '') + '" data-brand="' + esc(b.id) + '">' +
+        '<span class="c">' + (b.logo ? '<img src="' + esc(b.logo) + '" alt="" loading="lazy" onerror="this.remove()">' : '') + '<span>' + esc(b.name) + '</span></span>' +
+        '<small>' + esc(b.name) + '</small></button>').join('') +
+    '</div>';
+  }
 
   const cmap = DATA.catMap || {};
   const mainOf = (p) => (p.sub ? (p.category || '') : ((cmap[p.id] && cmap[p.id][0]) || p.category || ''));
@@ -69,7 +72,7 @@ function renderHome() {
   if (withLogos.length) {
     h += '<div class="shead"><h3>استكشف بالعلامات التجارية</h3></div>';
     h += '<div class="logos">' + withLogos.map((b) =>
-      '<button class="logo-chip" data-brand="' + esc(b.id) + '">' + (b.logo ? '<img src="' + esc(b.logo) + '" alt="' + esc(b.name) + '">' : esc(b.name)) + '</button>').join('') + '</div>';
+      '<button class="logo-chip" data-brand="' + esc(b.id) + '">' + (b.logo ? '<img src="' + esc(b.logo) + '" alt="" onerror="this.parentNode.classList.add(&quot;txt&quot;);this.remove()">' : '') + '<span>' + esc(b.name) + '</span></button>').join('') + '</div>';
   }
 
   const q = norm(term.trim());
