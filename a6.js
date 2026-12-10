@@ -1,3 +1,5 @@
+function catMainOf(p) { const m = (DATA.catMap || {})[p.id]; return (m && m[0]) || p.category || ''; }
+function catSubOf(p) { const m = (DATA.catMap || {})[p.id]; return (m && m[1]) || ''; }
 function render() {
   if (tab === 'home') renderHome();
   else if (tab === 'fav') renderFav();
@@ -27,7 +29,7 @@ function openPage(id) {
   const out = p.stock === 0;
   let h = '<div class="pgal">' + (p.image ? '<img data-pid="' + esc(p.id) + '" alt="' + esc(p.name) + '">' : '') + '</div>';
   h += '<div class="pinfo"><h1>' + esc(p.name) + '</h1><div class="pchips">' +
-    '<span class="pchip">' + esc(p.category || '') + '</span>' +
+    '<span class="pchip">' + esc(catMainOf(p) || '') + '</span>' +
     (br ? '<span class="pchip">' + esc(br.name) + '</span>' : '') +
     (sz ? '<span class="pchip">' + esc(sz) + '</span>' : '') +
     (out ? '<span class="pchip warn">نفد من المخزن</span>' : (typeof p.stock === 'number' ? '<span class="pchip">متاح ' + p.stock + '</span>' : '<span class="pchip">متاح</span>')) +
@@ -36,7 +38,7 @@ function openPage(id) {
   if (us.length) h += '<div class="uchips">' + unitChipsHTML(p, curUnit) + '</div>';
   if (p.note) h += '<p class="pdesc">' + esc(p.note) + '</p>';
   h += '<div class="prows">' +
-    '<div class="prow"><b>القسم</b><span>' + esc(p.category || '—') + '</span></div>' +
+    '<div class="prow"><b>القسم</b><span>' + esc(catMainOf(p) + (catSubOf(p) ? ' › ' + catSubOf(p) : '') || '—') + '</span></div>' +
     '<div class="prow"><b>الشركة</b><span>' + esc((br && br.name) || p.company || '—') + '</span></div>' +
     '<div class="prow"><b>الحجم</b><span>' + esc(sz || 'مش مطبوع') + '</span></div>' +
     '<div class="prow"><b>الوحدة</b><span>' + esc(unitLabel(p)) + '</span></div>' +
