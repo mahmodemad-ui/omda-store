@@ -1,0 +1,58 @@
+.toast div{background:rgba(20,27,51,.94);color:#fff;font-size:12.5px;font-weight:700;padding:10px 16px;border-radius:12px;max-width:86%}
+
+/* ===== reveal ===== */
+.rv{opacity:0;transform:translateY(10px);transition:opacity .35s ease,transform .35s ease}
+.rv.in{opacity:1;transform:none}
+@media (prefers-reduced-motion:reduce){.rv{transition:none;opacity:1;transform:none}}
+
+/* ============================================================
+   SKY PALETTE — «نضافة» on الطارق structure (design-b + sky)
+   replaces navy/yellow with sky-blue/white; structure untouched
+   ============================================================ */
+:root{
+  --nav:#0EA5E9;            /* primary sky */
+  --nav-2:#0284C7;          /* deeper sky for gradients */
+  --nav-soft:rgba(14,165,233,.12);
+  --sky-deep:#0369A1;       /* text-safe sky for prices/links */
+  --sky-mid:#38BDF8;
+  --sky-soft:#E0F2FE;
+  --yel:#FFD166;            /* small warm accent only */
+  --yel-soft:#FFF8E7;
+  --on-yel:#0B3B52;
+  --bg:#F5FBFF; --card:#fff; --ink:#10324A; --ink2:#4C6B80; --mut:#8AA6B8; --line:#E3F2FD;
+  --sh:0 6px 18px rgba(3,105,161,.07);
+  --sh-2:0 10px 28px rgba(3,105,161,.12);
+}
+[data-theme=dark]{
+  --bg:#08131F; --card:#0F1F2E; --ink:#E7F1F8; --ink2:#B4C9D8; --mut:#7E99AC; --line:#1B3143;
+  --nav:#0284C7; --nav-2:#0369A1; --nav-soft:rgba(56,189,248,.16);
+  --sky-deep:#7DD3FC;
+  --sh:0 6px 18px rgba(0,0,0,.35); --sh-2:0 10px 28px rgba(0,0,0,.45);
+}
+
+/* header + search: sky gradient */
+.hdr{background:linear-gradient(135deg,#0EA5E9 0%,#0284C7 100%);box-shadow:0 2px 14px rgba(3,105,161,.22)}
+.hdr .ico{background:rgba(255,255,255,.18)}
+.hdr .ico .dot{background:#fff;box-shadow:0 0 0 2px rgba(255,255,255,.25)}
+.hdr .logo .mark{background:#fff;color:#0284C7;box-shadow:0 2px 8px rgba(3,105,161,.25)}
+.hdr .badge{background:#fff;color:#0284C7}
+.searchwrap{background:linear-gradient(180deg,#0284C7 0%,#0EA5E9 100%);border-radius:0 0 24px 24px}
+.search{box-shadow:0 6px 16px rgba(3,105,161,.18);border:1px solid rgba(255,255,255,.6)}
+
+/* offers strip: thin, full width, right under the search bar */
+.ann{margin:0;border-radius:0;border:0;background:linear-gradient(90deg,#FFF3D6 0%,#FFE9BC 100%);
+  color:#5A4410;font-size:12px;padding:8px 14px;align-items:center;justify-content:center;text-align:center;gap:6px;
+  border-bottom:1px solid #F6DFA8}
+.ann b{background:#F59E0B;color:#fff;font-size:10.5px;font-weight:800;padding:2px 8px;border-radius:20px;flex:0 0 auto}
+.ann a{color:#8A5A00}
+
+/* hero: bigger, softer, sky */
+.hero{margin:12px 14px 0;border-radius:26px;background:linear-gradient(135deg,#0EA5E9,#0284C7)}
+.hero .slide{min-height:176px;padding:24px 20px;background:linear-gradient(135deg,#0EA5E9 0%,#0284C7 100%)}
+.hero .slide.alt{background:linear-gradient(135deg,#38BDF8 0%,#0EA5E9 100%)}
+.hero .slide h2{font-size:21px;line-height:1.35;font-weight:900;text-shadow:0 1px 2px rgba(3,105,161,.18)}
+.hero .slide p{font-size:13px;opacity:.95}
+.hero .slide .cta{background:#fff;color:#0284C7;box-shadow:0 4px 12px rgba(3,105,161,.20);font-size:13px;padding:10px 18px;border-radius:14px}
+.hero .dots{background:transparent;padding:10px 0}
+.hero .dots i{background:rgba(255,255,255,.45)}
+.hero .dots i.on{background:#fff}
