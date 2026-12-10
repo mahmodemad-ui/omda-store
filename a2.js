@@ -55,10 +55,31 @@ function toggleTheme() {
 }
 
 /* ===== data ===== */
+const CAT_LS = 'omda_cat_last';
+const catOk = (d) => !!(d && Array.isArray(d.products) && d.products.length);
+async function fetchCat(url, ms) {
+  const ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const t = setTimeout(() => { try { ctl && ctl.abort(); } catch (e) {} }, ms);
+  try {
+    const r = await fetch(url, { cache: 'no-cache', signal: ctl ? ctl.signal : undefined });
+    if (!r.ok) return null;
+    const d = await r.json();
+    return catOk(d) ? d : null;
+  } catch (e) { return null; } finally { clearTimeout(t); }
+}
 async function loadCatalog() {
-  try { const r = await fetch('/api/products', { cache: 'no-cache' }); if (r.ok) { const d = await r.json(); if (d && d.products && d.products.length) return d; } } catch (e) {}
-  try { const r2 = await fetch('products.json', { cache: 'no-cache' }); if (r2.ok) return await r2.json(); } catch (e) {}
-  return { shop: {}, categories: [], products: [] };
+  for (let i = 0; i < 2; i++) {
+    const d = await fetchCat('/api/products', 12000);
+    if (d) { try { localStorage.setItem(CAT_LS, JSON.stringify(d)); } catch (e) {} return d; }
+    if (i === 0) await new Promise((s) => setTimeout(s, 900));
+  }
+  try {
+    const raw = localStorage.getItem(CAT_LS);
+    if (raw) { const d = JSON.parse(raw); if (catOk(d)) { d.offline = 1; return d; } }
+  } catch (e) {}
+  const d2 = await fetchCat('products.json', 12000);
+  if (d2) { d2.offline = 1; return d2; }
+  return { shop: {}, categories: [], products: [], offline: 1 };
 }
 
 /* ===== images ===== */

@@ -21,3 +21,12 @@
 .cats2 .blob small { height: 2.7em; overflow: hidden; }
 .cats2 .blob.soon .b { background: linear-gradient(140deg, #e2e8f0, #cbd5e1); }
 .cats2 .blob.soon .b .ph { color: #0369a1; }
+
+/* brand logo fallback: name shows if the logo file fails */
+.brand .c{position:relative;overflow:hidden}
+.brand .c img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;padding:8px;background:var(--card)}
+.logo-chip img + span{display:none}
+.logo-chip span{font-weight:800;font-size:12px;color:#0284C7}
+/* offline / cached-data notice */
+.offbar{margin:2px 14px 10px;padding:10px 12px;border-radius:14px;background:#FEF3C7;color:#92400E;font-size:12.5px;font-weight:700;display:flex;align-items:center;gap:8px;justify-content:space-between}
+.offbar button{background:#92400E;color:#fff;border:0;border-radius:10px;padding:7px 12px;font:inherit;font-weight:800;cursor:pointer}
