@@ -215,6 +215,8 @@ function cleanProduct(p) {
   }
   if (typeof p.stock === 'number' && isFinite(p.stock)) out.stock = Math.max(0, Math.floor(p.stock));
   if (p.brandId) out.brandId = String(p.brandId).slice(0, 40);
+  if (typeof p.buy === 'number' && isFinite(p.buy)) out.buy = Math.round(p.buy * 100) / 100;
+  if (p.priceSuggested) out.priceSuggested = true;
   if (p.image) out.image = String(p.image).slice(0, 300);
   if (p.note) out.note = String(p.note).slice(0, 200);
   return out;
@@ -412,6 +414,75 @@ export default {
           }
           await putCatalog(env, cat);
           return json({ ok: true });
+        }
+
+        if (path === '/api/admin/import' && method === 'POST') {
+          const body = await request.json().catch(() => ({}));
+          const rows = Array.isArray(body.rows) ? body.rows : [];
+          if (!rows.length) return json({ ok: false, error: 'مفيش صفوف' }, 400);
+          if (rows.length > 200) return json({ ok: false, error: 'أقصى عدد في الدفعة 200 صف' }, 400);
+          const cat = await getCatalog(env, request);
+          cat.products = Array.isArray(cat.products) ? cat.products : [];
+          cat.categories = Array.isArray(cat.categories) ? cat.categories : [];
+          cat.brands = Array.isArray(cat.brands) ? cat.brands : [];
+          const byName = new Map();
+          for (const p of cat.products) byName.set(String(p.name || '').trim(), p);
+          const brandByName = new Map(cat.brands.map((b) => [b.name, b]));
+          const newCats = [], newBrands = [];
+          const problems = [];
+          let added = 0, updated = 0, suggested = 0;
+          const dry = !!body.dryRun;
+          for (let i = 0; i < rows.length; i++) {
+            const r = rows[i] || {};
+            const name = String(r.name || '').trim().slice(0, 120);
+            if (!name) { problems.push({ row: i + 1, error: 'اسم المنتج فاضي' }); continue; }
+            const category = String(r.category || '').trim().slice(0, 60) || 'منتجات';
+            const brandName = String(r.brand || '').trim().slice(0, 60);
+            let buy = null;
+            if (r.buy !== '' && typeof r.buy !== 'undefined' && r.buy !== null) {
+              const b = Number(String(r.buy).replace(/[^0-9.]/g, ''));
+              if (isFinite(b) && b > 0) buy = Math.round(b * 100) / 100;
+            }
+            let price = null;
+            if (r.price !== '' && typeof r.price !== 'undefined' && r.price !== null) {
+              const v = Number(String(r.price).replace(/[^0-9.]/g, ''));
+              if (isFinite(v) && v > 0) price = Math.round(v * 100) / 100;
+            }
+            if (price === null && buy !== null) { price = Math.round(buy * 1.13 * 100) / 100; suggested++; }
+            let stock;
+            if (r.stock !== '' && typeof r.stock !== 'undefined' && r.stock !== null) {
+              const st = Number(String(r.stock).replace(/[^0-9.-]/g, ''));
+              if (isFinite(st)) stock = Math.max(0, Math.floor(st));
+            }
+            let brand = brandName ? brandByName.get(brandName) : null;
+            if (brandName && !brand) {
+              brand = { id: 'b' + (cat.brands.length + 1) + Math.random().toString(36).slice(2, 5), name: brandName };
+              if (!dry) { cat.brands.push(brand); brandByName.set(brandName, brand); }
+              if (!newBrands.includes(brandName)) newBrands.push(brandName);
+            }
+            if (category && !cat.categories.includes(category)) {
+              if (!dry) cat.categories.push(category);
+              if (!newCats.includes(category)) newCats.push(category);
+            }
+            const exist = byName.get(name);
+            if (exist) {
+              exist.category = category;
+              if (brand) { exist.brandId = brand.id; exist.company = brand.name; }
+              if (r.size) exist.size = String(r.size).trim().slice(0, 60);
+              if (r.unit) exist.unit = String(r.unit).trim().slice(0, 20) || exist.unit;
+              if (buy !== null) exist.buy = buy;
+              if (price !== null) { exist.price = price; if (suggested && price === Math.round((buy || 0) * 1.13 * 100) / 100) exist.priceSuggested = true; }
+              if (typeof stock === 'number') exist.stock = stock;
+              updated++;
+            } else {
+              const prod = cleanProduct({ name, category, brandId: brand ? brand.id : undefined, company: brand ? brand.name : brandName, size: r.size, unit: r.unit, price, stock, buy });
+              if (prod.price === null && buy !== null) { prod.price = price; prod.priceSuggested = true; }
+              if (!dry) { cat.products.push(prod); byName.set(name, prod); }
+              added++;
+            }
+          }
+          if (!dry) await putCatalog(env, cat);
+          return json({ ok: true, dryRun: dry, added, updated, suggested, newCategories: newCats, newBrands, problems, total: cat.products.length });
         }
 
         if (path === '/api/admin/category' && method === 'POST') {
