@@ -52,10 +52,12 @@ dialog::backdrop{background:rgba(10,30,36,.5)}
 .msg{margin-top:10px;font-size:14px;padding:10px;border-radius:10px;display:none}
 .msg.err{display:block;background:#fdeceb;color:var(--red)}
 .msg.ok{display:block;background:#e6f8f2;color:#0a6b52}
-.foot{text-align:center;color:var(--muted);font-size:13px;padding:18px 0}    .ordcard { margin-bottom: 10px; }
-    .ordhead { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 6px; }
-    .ordline { font-size: 14px; padding: 2px 0; }
-    .ordtotal { font-weight: 700; margin-top: 6px; }
+.foot{text-align:center;color:var(--muted);font-size:13px;padding:18px 0}
+    #tab-stock .item { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid rgba(0,0,0,.06); }
+    #tab-stock .item:last-child { border-bottom: 0; }
+    #tab-stock .acts { display: flex; gap: 6px; flex: 0 0 auto; }
+    #tab-stock .acts button { padding: 6px 10px; min-width: 34px; }
+    #stockCount { font-size: 12px; opacity: .8; }
 
 </style>
 </head>
@@ -101,7 +103,7 @@ dialog::backdrop{background:rgba(10,30,36,.5)}
   <div class="tabs">
     <button data-tab="products" class="on">المنتجات</button>
     <button data-tab="cats">الأقسام</button>
-    <button data-tab="orders">الطلبات</button>
+    <button data-tab="stock">المخزون <span id="stockCount"></span></button>
     <button data-tab="ann">الإعلان</button>
   </div>
   <section id="tab-products">
@@ -121,15 +123,22 @@ dialog::backdrop{background:rgba(10,30,36,.5)}
     </div>
     <div class="card" id="catlist"></div>
   </section>
-  <section id="tab-orders" hidden>
-    <div class="row" style="margin-bottom:10px">
-      <select id="ordFilter">
-        <option value="">كل الطلبات</option>
-      </select>
-      <button class="ghost" id="ordRefresh" style="flex:0 0 auto">تحديث</button>
+  <section id="tab-stock" hidden>
+    <div class="row" style="margin-bottom:10px;align-items:flex-end">
+      <label style="flex:1;margin:0">حد التنبيه (الكمية أو أقل)
+        <input id="stThresh" type="number" min="0" max="99" step="1">
+      </label>
+      <button class="ghost" id="stRefresh" style="flex:0 0 auto">تحديث</button>
     </div>
-    <div id="ordList"></div>
-    <div class="foot" id="ordFoot"></div>
+    <div class="card">
+      <h3 style="margin:0 0 8px">قرب يخلص</h3>
+      <div id="stLow"></div>
+    </div>
+    <div class="card">
+      <h3 style="margin:0 0 8px">خلص من المخزن</h3>
+      <div id="stOut"></div>
+    </div>
+    <div class="foot" id="stFoot"></div>
   </section>
   <section id="tab-ann" hidden>
     <div class="card">
@@ -481,8 +490,8 @@ document.querySelectorAll('.tabs button').forEach((b) => {
     $('tab-products').hidden = t !== 'products';
     $('tab-cats').hidden = t !== 'cats';
     $('tab-ann').hidden = t !== 'ann';
-    $('tab-orders').hidden = t !== 'orders';
-    if (t === 'orders') loadOrders();
+    $('tab-stock').hidden = t !== 'stock';
+    if (t === 'stock') renderStock();
     if (t === 'cats') renderCats();
   };
 });
@@ -493,80 +502,69 @@ $('saveBtn').onclick = save;
 $('delBtn').onclick = del;
 $('saveAnnBtn').onclick = saveAnn;
 
-const STATUSES = ['جديد', 'مؤكد', 'جاهز للاستلام', 'تم التسليم', 'ملغي'];
-let ORDERS = [];
+let ST_THRESH = Number(localStorage.getItem('omda_thresh') || 3);
+if (!isFinite(ST_THRESH) || ST_THRESH < 0) ST_THRESH = 3;
 
-function ordDate(iso) {
-  try {
-    return new Date(iso).toLocaleString('ar-EG', {
-      timeZone: 'Africa/Cairo', day: '2-digit', month: '2-digit',
-      hour: '2-digit', minute: '2-digit',
-    });
-  } catch (e) { return iso || ''; }
+function stockRow(p) {
+  return '<div class="item"><div class="t"><b>' + esc(p.name) + '</b><span>' +
+    esc(p.category || 'بدون قسم') + ' • الكمية: ' + p.stock + '</span></div>' +
+    '<div class="acts">' +
+    '<button class="ghost" data-st="' + esc(p.id) + '" data-d="-1">−</button>' +
+    '<button class="ghost" data-st="' + esc(p.id) + '" data-d="1">+</button>' +
+    '<button data-stset="' + esc(p.id) + '">تعديل</button>' +
+    '</div></div>';
 }
 
-function renderOrders() {
-  const f = $('ordFilter').value;
-  const list = ORDERS.filter((o) => !f || o.status === f);
-  if (!list.length) {
-    $('ordList').innerHTML = '<div class="card"><p class="muted">مفيش طلبات' + (f ? ' بالحالة دي' : '') + ' لسه.</p></div>';
-    return;
-  }
-  $('ordList').innerHTML = list.map((o) => {
-    const items = (o.items || []).map((l) =>
-      '<div class="ordline">' + esc(l.name) + ' × ' + l.qty + ' = ' +
-      (l.price === null ? 'السعر عند الطلب' : (l.line + ' ج.م')) + '</div>').join('');
-    return '<div class="card ordcard">' +
-      '<div class="ordhead"><b>' + esc(o.no) + '</b><span class="muted">' + ordDate(o.ts) + '</span></div>' +
-      items +
-      '<div class="ordtotal">الإجمالي: ' + o.total + ' ج.م' + (o.hasUnpriced ? ' + أصناف بسعر عند الطلب' : '') + '</div>' +
-      (o.customer && o.customer.name ? '<div class="muted">الاسم: ' + esc(o.customer.name) + '</div>' : '') +
-      (o.customer && o.customer.notes ? '<div class="muted">ملاحظات: ' + esc(o.customer.notes) + '</div>' : '') +
-      '<div class="row" style="margin-top:8px"><select data-ord="' + esc(o.no) + '">' +
-      STATUSES.map((st) => '<option value="' + st + '"' + (st === o.status ? ' selected' : '') + '>' + st + '</option>').join('') +
-      '</select></div>' +
-      '</div>';
-  }).join('');
+function renderStock() {
+  const ps = (CAT.products || []).filter((p) => typeof p.stock === 'number' && isFinite(p.stock));
+  const low = ps.filter((p) => p.stock > 0 && p.stock <= ST_THRESH).sort((a, b) => a.stock - b.stock);
+  const out = ps.filter((p) => p.stock === 0);
+  $('stLow').innerHTML = low.length ? low.map(stockRow).join('') : '<p class="muted">مفيش أصناف قرب تخلص.</p>';
+  $('stOut').innerHTML = out.length ? out.map(stockRow).join('') : '<p class="muted">مفيش أصناف خلصت.</p>';
+  $('stFoot').textContent = low.length + ' قرب يخلص • ' + out.length + ' خلص • ' + ps.length + ' صنف متتبَّع';
+  $('stockCount').textContent = (low.length + out.length) ? ' (' + (low.length + out.length) + ')' : '';
+  $('stThresh').value = ST_THRESH;
 }
 
-async function loadOrders() {
-  $('ordList').innerHTML = '<div class="card"><p class="muted">جاري التحميل...</p></div>';
+async function setStock(id, val) {
+  const p = (CAT.products || []).find((x) => x.id === id);
+  if (!p) return;
+  const body = Object.assign({}, p, { stock: Math.max(0, Math.floor(val)) });
+  delete body.updated;
   try {
-    const d = await api('/api/admin/orders?limit=100');
-    ORDERS = d.orders || [];
-    const sel = $('ordFilter');
-    const cur = sel.value;
-    const counts = d.counts || {};
-    sel.innerHTML = '<option value="">كل الطلبات (' + (d.total || 0) + ')</option>' +
-      STATUSES.map((st) => '<option value="' + st + '">' + st + ' (' + (counts[st] || 0) + ')</option>').join('');
-    sel.value = cur;
-    renderOrders();
-    $('ordFoot').textContent = 'آخر ' + ORDERS.length + ' طلب من إجمالي ' + (d.total || 0);
-  } catch (e) {
-    $('ordList').innerHTML = '<div class="card"><p class="muted">' + esc(e.message) + '</p></div>';
-  }
-}
-
-$('ordRefresh').onclick = loadOrders;
-$('ordFilter').onchange = renderOrders;
-document.addEventListener('change', async (e) => {
-  const sel = e.target.closest('select[data-ord]');
-  if (!sel) return;
-  const no = sel.getAttribute('data-ord');
-  const status = sel.value;
-  sel.disabled = true;
-  try {
-    await api('/api/admin/order', {
+    await api('/api/admin/product', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ no: no, status: status }),
+      body: JSON.stringify({ product: body }),
     });
-    const o = ORDERS.find((x) => x.no === no);
-    if (o) o.status = status;
-    renderOrders();
-  } catch (err) {
-    alert(err.message);
-    sel.disabled = false;
+    await loadCatalog();
+    renderStock();
+  } catch (e) { alert(e.message); }
+}
+
+$('stThresh').onchange = () => {
+  ST_THRESH = Math.max(0, Math.floor(Number($('stThresh').value) || 0));
+  localStorage.setItem('omda_thresh', String(ST_THRESH));
+  renderStock();
+};
+$('stRefresh').onclick = async () => { await loadCatalog(); renderStock(); };
+document.addEventListener('click', async (e) => {
+  const b = e.target.closest('button[data-st]');
+  if (b) {
+    const p = (CAT.products || []).find((x) => x.id === b.getAttribute('data-st'));
+    if (!p) return;
+    await setStock(p.id, (p.stock || 0) + Number(b.getAttribute('data-d')));
+    return;
+  }
+  const s2 = e.target.closest('button[data-stset]');
+  if (s2) {
+    const p = (CAT.products || []).find((x) => x.id === s2.getAttribute('data-stset'));
+    if (!p) return;
+    const v = prompt('الكمية الجديدة لـ ' + p.name, p.stock);
+    if (v === null) return;
+    const n = Number(v);
+    if (!isFinite(n) || n < 0) return alert('رقم غلط');
+    await setStock(p.id, n);
   }
 });
 
