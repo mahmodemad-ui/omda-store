@@ -25,16 +25,33 @@ function renderHome() {
       '<small>' + esc(b.name) + '</small></button>').join('') +
   '</div>';
 
+  const catOf = (p) => (window.OMDA_CATMAP && window.OMDA_CATMAP[p.id]) || p.category || '';
+  const catCount = (n) => DATA.products.filter((p) => catOf(p) === n).length;
+  const TREE = window.OMDA_TREE;
   h += '<div class="shead"><h3>الأقسام</h3><span class="more" data-gocats="1">الكل <i>‹</i></span></div>';
-  h += '<div class="blobs">' + (DATA.categories || []).map((c) => {
-    const ps = DATA.products.filter((p) => p.category === c && p.image).slice(0, 2);
-    const im = (DATA.catImages || {})[c];
-    let inner = '';
-    if (im) inner += '<img class="a" src="' + esc(im) + '" alt="" loading="lazy">';
-    ps.forEach((p, i) => { inner += '<img class="' + (im ? 'b2' : (i ? 'b2' : 'a')) + '" data-pid="' + esc(p.id) + '" alt="" loading="lazy">'; });
-    if (!inner) inner = '<span class="ph">' + esc(c) + '</span>';
-    return '<button class="blob" data-c="' + esc(c) + '"><span class="b">' + inner + '</span><small>' + esc(c) + '</small></button>';
-  }).join('') + '</div>';
+  if (Array.isArray(TREE) && TREE.length) {
+    h += TREE.map((g) => {
+      const subs = (g.subs || []).map((n) => ({ n, c: catCount(n) })).sort((a, b) => ((b.c > 0) - (a.c > 0)) || (b.c - a.c));
+      const tot = subs.reduce((x, y) => x + y.c, 0);
+      return '<div class="cgrp"><div class="cgh"><b>' + esc(g.name) + '</b><span>' + (tot ? tot + ' صنف' : 'قريباً') + '</span></div><div class="blobs">' +
+        subs.map((x) => {
+          const im = (DATA.catImages || {})[x.n];
+          const inner = im ? '<img class="a" src="' + esc(im) + '" alt="" loading="lazy">' : '<span class="ph">' + esc(x.n) + '</span>';
+          return '<button class="blob' + (x.c ? '' : ' soon') + '"' + (x.c ? ' data-c="' + esc(x.n) + '"' : '') + '><span class="b">' + inner + '</span><small>' + esc(x.n) + '</small>' + (x.c ? '' : '<em class="soonb">قريباً</em>') + '</button>';
+        }).join('') + '</div></div>';
+    }).join('');
+  } else {
+    h += '<div class="shead"><h3>الأقسام</h3><span class="more" data-gocats="1">الكل <i>‹</i></span></div>';
+    h += '<div class="blobs">' + (DATA.categories || []).map((c) => {
+      const ps = DATA.products.filter((p) => p.category === c && p.image).slice(0, 2);
+      const im = (DATA.catImages || {})[c];
+      let inner = '';
+      if (im) inner += '<img class="a" src="' + esc(im) + '" alt="" loading="lazy">';
+      ps.forEach((p, i) => { inner += '<img class="' + (im ? 'b2' : (i ? 'b2' : 'a')) + '" data-pid="' + esc(p.id) + '" alt="" loading="lazy">'; });
+      if (!inner) inner = '<span class="ph">' + esc(c) + '</span>';
+      return '<button class="blob" data-c="' + esc(c) + '"><span class="b">' + inner + '</span><small>' + esc(c) + '</small></button>';
+    }).join('') + '</div>';
+  }
 
   if (withLogos.length) {
     h += '<div class="shead"><h3>استكشف بالعلامات التجارية</h3></div>';
@@ -45,7 +62,7 @@ function renderHome() {
   const q = norm(term.trim());
   const list = DATA.products.filter((p) => {
     if (brand && p.brandId !== brand) return false;
-    if (cat !== 'الكل' && p.category !== cat) return false;
+    if (cat !== 'الكل' && catOf(p) !== cat) return false;
     if (q && !norm(p.name + ' ' + (p.company || '') + ' ' + (p.category || '')).includes(q)) return false;
     return true;
   });
