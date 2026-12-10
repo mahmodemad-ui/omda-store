@@ -51,14 +51,11 @@ function phImageFor(p) {
   const b = brandById(p.brandId);
   if (b && b.logo) return b.logo;
   const ci = DATA.catImages || {};
-  if (p.sub && ci[p.sub]) return ci[p.sub];
   const cm = (DATA.catMap || {})[p.id] || null;
+  const sub = (cm && cm[1]) || p.sub || '';
   const main = (cm && cm[0]) || p.category || '';
+  if (sub && ci[sub]) return ci[sub];
   if (ci[main]) return ci[main];
-  const g = (DATA.catsTree || []).find((x) => x && (x.name === main || (x.subs || []).indexOf(p.sub) >= 0));
-  if (g) {
-    for (const sn of (g.subs || [])) { if (ci[sn]) return ci[sn]; }
-  }
   return '';
 }
 function phPlaceholder(p) {
