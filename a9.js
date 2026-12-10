@@ -31,7 +31,17 @@ function promptInstall() {
   deferredPrompt.prompt();
   deferredPrompt.userChoice.finally(() => { deferredPrompt = null; const b = $('instBtn'); if (b) b.hidden = true; });
 }
-if ('serviceWorker' in navigator) window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+if ('serviceWorker' in navigator) {
+  let swReloading = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (swReloading) return;
+    swReloading = true;
+    location.reload();
+  });
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('sw.js').then((r) => { r.update().catch(() => {}); }).catch(() => {});
+  });
+}
 
 /* ===== global events ===== */
 document.addEventListener('click', (e) => {
