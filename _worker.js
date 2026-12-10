@@ -2,7 +2,9 @@
 // GET  /api/products            catalogue (KV, falls back to /products.json)
 // GET  /api/announcement        banner
 // GET  /api/session             {ok:bool}
-// POST /api/login               {code} -> cookie
+// POST /api/login               {code} -> cookie (code stored hashed in KV as admin:code)
+// POST /api/setup               {code} -> first-run only, sets the code
+// POST /api/admin/code          {old, code} -> change code
 // POST /api/logout
 // POST /api/admin/product       {product, image?}   (create/update)
 // DELETE /api/admin/product?id=
@@ -44,19 +46,65 @@ function cookies(req) {
   return out;
 }
 
+const CODE_KEY = 'admin:code';
+const PBKDF2_ITER = 120000;
+
+async function codeRecord(env) {
+  const raw = await env.OMDA.get(CODE_KEY);
+  if (!raw) return null;
+  try {
+    const r = JSON.parse(raw);
+    return r && r.hash ? r : null;
+  } catch (e) { return null; }
+}
+
+async function pbkdf2(code, saltHex, iter) {
+  const salt = new Uint8Array((String(saltHex).match(/.{2}/g) || []).map((h) => parseInt(h, 16)));
+  const key = await crypto.subtle.importKey('raw', enc.encode(code), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits(
+    { name: 'PBKDF2', salt, iterations: iter || PBKDF2_ITER, hash: 'SHA-256' }, key, 256);
+  return hex(bits);
+}
+
+async function verifyCode(env, code) {
+  const rec = await codeRecord(env);
+  if (rec) return same(await pbkdf2(code, rec.salt, rec.iter), rec.hash);
+  if (env.ADMIN_CODE) return same(code, String(env.ADMIN_CODE));
+  return false;
+}
+
+async function sessionSecret(env) {
+  const rec = await codeRecord(env);
+  if (rec) return 's:' + rec.hash;
+  if (env.ADMIN_CODE) return 'e:' + String(env.ADMIN_CODE);
+  return null;
+}
+
+async function saveCode(env, code) {
+  const salt = hex(crypto.getRandomValues(new Uint8Array(16)));
+  const hash = await pbkdf2(code, salt, PBKDF2_ITER);
+  await env.OMDA.put(CODE_KEY, JSON.stringify({ salt, hash, iter: PBKDF2_ITER, ts: new Date().toISOString() }));
+}
+
 async function newSession(env) {
+  const secret = await sessionSecret(env);
+  if (!secret) return null;
   const exp = Math.floor(Date.now() / 1000) + SESSION_MAX;
-  return `v1.${exp}.${await sign(env.ADMIN_CODE, 'v1.' + exp)}`;
+  return `v1.${exp}.${await sign(secret, 'v1.' + exp)}`;
 }
 
 async function authed(req, env) {
   const c = cookies(req)['omda_admin'];
   if (!c) return false;
+  const secret = await sessionSecret(env);
+  if (!secret) return false;
   const parts = c.split('.');
   if (parts.length !== 3 || parts[0] !== 'v1') return false;
   if (Number(parts[1]) < Math.floor(Date.now() / 1000)) return false;
-  return same(parts[2], await sign(env.ADMIN_CODE, 'v1.' + parts[1]));
+  return same(parts[2], await sign(secret, 'v1.' + parts[1]));
 }
+
+const cookieFor = (v) => `omda_admin=${v}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${SESSION_MAX}`;
 
 async function getCatalog(env, request) {
   const raw = await env.OMDA.get(CATALOG_KEY);
@@ -131,19 +179,32 @@ export default {
       }
 
       if (path === '/api/session' && method === 'GET') {
-        return json({ ok: await authed(request, env) });
+        const rec = await codeRecord(env);
+        return json({ ok: await authed(request, env), needsSetup: !rec });
+      }
+
+      if (path === '/api/setup' && method === 'POST') {
+        if (await codeRecord(env)) return json({ ok: false, error: 'الكود متحدد بالفعل' }, 409);
+        const body = await request.json().catch(() => ({}));
+        const code = String(body.code || '');
+        if (code.length < 6) return json({ ok: false, error: 'الكود لازم 6 خانات على الأقل' }, 400);
+        if (code.length > 64) return json({ ok: false, error: 'الكود طويل أوي' }, 400);
+        const ip = request.headers.get('cf-connecting-ip') || 'unknown';
+        if ((await bumpRate(env, 's:' + ip)) > 10) return json({ ok: false, error: 'محاولات كتير، استنى ربع ساعة' }, 429);
+        await saveCode(env, code);
+        const sess = await newSession(env);
+        return json({ ok: true }, 200, { 'set-cookie': cookieFor(sess) });
       }
 
       if (path === '/api/login' && method === 'POST') {
         const body = await request.json().catch(() => ({}));
         const code = String(body.code || '').trim();
         if (!code) return json({ ok: false, error: 'اكتب الكود' }, 400);
+        if (!(await codeRecord(env))) return json({ ok: false, needsSetup: true, error: 'لسه مفيش كود متحدد' }, 409);
         const ip = request.headers.get('cf-connecting-ip') || 'unknown';
-        if ((await bumpRate(env, ip)) > 6) return json({ ok: false, error: 'محاولات كتير، استنى ربع ساعة' }, 429);
-        if (!same(code, String(env.ADMIN_CODE || ''))) return json({ ok: false, error: 'الكود غلط' }, 401);
-        return json({ ok: true }, 200, {
-          'set-cookie': `omda_admin=${await newSession(env)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${SESSION_MAX}`,
-        });
+        if ((await bumpRate(env, 'l:' + ip)) > 5) return json({ ok: false, error: 'محاولات كتير، استنى ربع ساعة' }, 429);
+        if (!(await verifyCode(env, code))) return json({ ok: false, error: 'الكود غلط' }, 401);
+        return json({ ok: true }, 200, { 'set-cookie': cookieFor(await newSession(env)) });
       }
 
       if (path === '/api/logout' && method === 'POST') {
@@ -232,6 +293,19 @@ export default {
           if (a.link && /^wa\.me\//i.test(a.link)) a.link = 'https://' + a.link;
           await env.OMDA.put(ANN_KEY, JSON.stringify(a));
           return json({ ok: true, announcement: a });
+        }
+
+        if (path === '/api/admin/code' && method === 'POST') {
+          const body = await request.json().catch(() => ({}));
+          const oldCode = String(body.old || '');
+          const code = String(body.code || '');
+          const ip = request.headers.get('cf-connecting-ip') || 'unknown';
+          if ((await bumpRate(env, 'c:' + ip)) > 10) return json({ ok: false, error: 'محاولات كتير، استنى ربع ساعة' }, 429);
+          if (!(await verifyCode(env, oldCode))) return json({ ok: false, error: 'الكود القديم غلط' }, 401);
+          if (code.length < 6) return json({ ok: false, error: 'الكود الجديد لازم 6 خانات على الأقل' }, 400);
+          if (code.length > 64) return json({ ok: false, error: 'الكود طويل أوي' }, 400);
+          await saveCode(env, code);
+          return json({ ok: true }, 200, { 'set-cookie': cookieFor(await newSession(env)) });
         }
 
         return json({ ok: false, error: 'مش معروف' }, 404);
