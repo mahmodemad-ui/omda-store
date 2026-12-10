@@ -6,3 +6,10 @@
 @import url("s6.css");
 @import url("s7.css");
 @import url("s8.css");
+
+.cgrp { margin: 4px 0 16px; }
+.cgh { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; padding: 0 4px 8px; }
+.cgh b { font-size: 15px; font-weight: 800; }
+.cgh span { font-size: 12px; opacity: .6; }
+.blob.soon { opacity: .5; }
+.blob .soonb { display: block; font-style: normal; font-size: 10px; line-height: 1.4; opacity: .85; }
