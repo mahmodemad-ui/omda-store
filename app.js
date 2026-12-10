@@ -55,15 +55,29 @@ function renderDetail(){if(!openId)return;const p=byId(openId);const out=p.stock
   <a class="ask" target="_blank" rel="noopener" href="${wa('عايز أسأل عن: '+p.name)}">اسأل عن المنتج على واتساب</a>`}
 function cats(){const cs=['الكل',...DATA.categories];
   $('cats').innerHTML=cs.map(c=>`<button class="chip ${c===cat?'on':''}" data-c="${esc(c)}">${esc(c)}</button>`).join('')}
-function order(){
-  const ids=Object.keys(cart);let t=`طلب جديد من متجر ${DATA.shop.name}\n\n`;let sum=0;
-  let anyAsk=false;
-  ids.forEach((i,k)=>{const p=byId(i);const hp=hasPrice(p);if(hp)sum+=p.price*cart[i];else anyAsk=true;
+async function order(){
+  const ids=Object.keys(cart);if(!ids.length)return;
+  let sum=0,anyAsk=false;
+  ids.forEach(i=>{const p=byId(i);if(hasPrice(p))sum+=p.price*cart[i];else anyAsk=true});
+  let t=`طلب جديد من متجر ${DATA.shop.name}\n\n`;
+  ids.forEach((i,k)=>{const p=byId(i);const hp=hasPrice(p);
     t+=`${k+1}) ${p.name} × ${cart[i]} = ${hp?p.price*cart[i]+' ج.م':'السعر عند الطلب'}\n`});
   t+=`\nالإجمالي: ${sum} ج.م${anyAsk?' + أصناف بسعر عند الطلب':''}`;
-  if($('cname').value.trim())t+=`\nالاسم: ${$('cname').value.trim()}`;
-  if($('cnote').value.trim())t+=`\nملاحظات: ${$('cnote').value.trim()}`;
+  const name=$('cname').value.trim(),note=$('cnote').value.trim();
+  if(name)t+=`\nالاسم: ${name}`;
+  if(note)t+=`\nملاحظات: ${note}`;
   t+=`\n(استلام من المحل)`;
+  let no='';
+  const btn=$('send');const label=btn.textContent;
+  btn.disabled=true;btn.textContent='جاري تسجيل الطلب...';
+  try{
+    const r=await fetch('/api/order',{method:'POST',headers:{'content-type':'application/json'},
+      body:JSON.stringify({items:ids.map(i=>({id:i,qty:cart[i]})),name:name,notes:note})});
+    const j=await r.json().catch(()=>null);
+    if(j&&j.ok&&j.no)no=j.no;
+  }catch(e){}
+  btn.disabled=false;btn.textContent=label;
+  if(no)t=`رقم الطلب: ${no}\n`+t;
   location.href=wa(t);
 }
 document.addEventListener('click',e=>{
