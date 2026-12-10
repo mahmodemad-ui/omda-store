@@ -1,3 +1,26 @@
+function reoffer(id) {
+  const p = byId(id); if (!p) return;
+  location.href = wa('عايز أطلب: ' + p.name + ' — غير متوفر');
+}
+
+/* ===== announcement ===== */
+async function loadAnn() {
+  try {
+    const r = await fetch('/api/announcement', { cache: 'no-cache' });
+    if (!r.ok) return;
+    const a = await r.json();
+    if (!a || !a.active || !a.text) return;
+    if (a.until && new Date(a.until + 'T23:59:59') < new Date()) return;
+    const el = document.createElement('div');
+    el.className = 'ann'; el.id = 'ann';
+    el.innerHTML = '<b>عرض</b><div>' + esc(a.text) + (a.link ? ' <a href="' + esc(a.link) + '" target="_blank" rel="noopener">اعرف أكتر</a>' : '') + '</div>';
+    const view = $('view');
+    view.parentNode.insertBefore(el, view);
+    const dot = $('bellDot'); if (dot) dot.style.display = 'block';
+  } catch (e) {}
+}
+
+/* ===== install ===== */
 let deferredPrompt = null;
 window.addEventListener('beforeinstallprompt', (e) => {
   e.preventDefault(); deferredPrompt = e;
@@ -18,11 +41,14 @@ document.addEventListener('click', (e) => {
   const fv = t.closest('[data-fav]');
   if (fv) { e.stopPropagation(); e.preventDefault(); const id = fv.dataset.fav; if (fav[id]) delete fav[id]; else fav[id] = 1; saveFav(); fv.classList.toggle('on', !!fav[id]); paintFavBtn(); if (tab === 'fav') renderFav(); return; }
   const ro = t.closest('[data-reoffer]'); if (ro) { e.stopPropagation(); e.preventDefault(); reoffer(ro.dataset.reoffer); return; }
+  const uc = t.closest('.uchip');
+  if (uc) { e.stopPropagation(); e.preventDefault(); selectUnit(uc.dataset.uu || ''); return; }
   const ab = t.closest('button[data-a]');
   if (ab) {
     e.stopPropagation(); e.preventDefault();
-    const id = ab.dataset.id; const old = cart[id] || 0;
-    if (ab.dataset.a === '+' && old === maxQty(byId(id))) { toast('وصلت لأقصى كمية متاحة'); return; }
+    const id = ab.dataset.id; const old = cart[id] || 0; const ln = lineOf(id);
+    if (!ln) return;
+    if (ab.dataset.a === '+' && old === maxQty(ln.p)) { toast('وصلت لأقصى كمية متاحة'); return; }
     setQty(id, old + (ab.dataset.a === '+' ? 1 : -1));
     if (ab.dataset.a === '+' && !ab.id) toast('اتضاف للسلة ✓');
     return;
