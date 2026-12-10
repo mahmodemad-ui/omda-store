@@ -526,6 +526,12 @@ function normA(s) { return String(s || '').toLowerCase().replace(/[\u0623\u0625\
 function catTree() { const t = (CAT.catsTree || []).filter((g) => g && g.name); return t.length ? t : []; }
 function mainNames() { return catTree().map((g) => g.name); }
 function subsOf(m) { const g = catTree().filter((x) => x.name === m)[0]; return (g && g.subs) || []; }
+function catLabel(p) {
+  const cm = (CAT.catMap || {})[p.id] || null;
+  const m = p.sub ? (p.category || '') : ((cm && cm[0]) || p.category || '');
+  const sb = p.sub || (cm && cm[1]) || '';
+  return sb ? (m ? m + ' › ' + sb : sb) : m;
+}
 function fillSubs(pref) {
   const m = $('f_cat').value;
   const subs = subsOf(m);
@@ -573,7 +579,7 @@ function renderProducts() {
     }
     return '<div class="item">' +
       '<div class="thumb">' + (p.image ? '<img src="' + esc(imgSrc(p.image)) + '" alt="" loading="lazy">' : 'بدون صورة') + '</div>' +
-      '<div class="t"><b>' + esc(p.name) + '</b><span>' + esc(p.category || '') + (p.size ? ' • ' + esc(p.size) : '') + ' • ' + price + ' ' + stock + '</span></div>' +
+      '<div class="t"><b>' + esc(p.name) + '</b><span>' + esc(catLabel(p)) + (p.size ? ' • ' + esc(p.size) : '') + ' • ' + price + ' ' + stock + '</span></div>' +
       '<div class="acts">' + (p.priceSuggested ? '<button class="ghost" data-approve="' + esc(p.id) + '">موافقة</button> ' : '') + '<button class="ghost" data-edit="' + esc(p.id) + '">تعديل</button></div></div>';
   }).join('') || '<div class="muted">مفيش منتجات لسه.</div>';
 }
