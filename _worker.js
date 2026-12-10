@@ -448,7 +448,8 @@ export default {
               const v = Number(String(r.price).replace(/[^0-9.]/g, ''));
               if (isFinite(v) && v > 0) price = Math.round(v * 100) / 100;
             }
-            if (price === null && buy !== null) { price = Math.round(buy * 1.13 * 100) / 100; suggested++; }
+            let derived = false;
+            if (price === null && buy !== null) { price = Math.round(buy * 1.13 * 100) / 100; derived = true; suggested++; }
             let stock;
             if (r.stock !== '' && typeof r.stock !== 'undefined' && r.stock !== null) {
               const st = Number(String(r.stock).replace(/[^0-9.-]/g, ''));
@@ -471,12 +472,12 @@ export default {
               if (r.size) exist.size = String(r.size).trim().slice(0, 60);
               if (r.unit) exist.unit = String(r.unit).trim().slice(0, 20) || exist.unit;
               if (buy !== null) exist.buy = buy;
-              if (price !== null) { exist.price = price; if (suggested && price === Math.round((buy || 0) * 1.13 * 100) / 100) exist.priceSuggested = true; }
+              if (price !== null) { exist.price = price; exist.priceSuggested = derived; }
               if (typeof stock === 'number') exist.stock = stock;
               updated++;
             } else {
               const prod = cleanProduct({ name, category, brandId: brand ? brand.id : undefined, company: brand ? brand.name : brandName, size: r.size, unit: r.unit, price, stock, buy });
-              if (prod.price === null && buy !== null) { prod.price = price; prod.priceSuggested = true; }
+              if (derived) prod.priceSuggested = true;
               if (!dry) { cat.products.push(prod); byName.set(name, prod); }
               added++;
             }
