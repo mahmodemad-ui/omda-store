@@ -143,7 +143,7 @@ function renderHome() {
   h += '<div class="brands" id="brandRow">' +
     '<button class="brand all' + (brand === '' ? ' on' : '') + '" data-brand=""><span class="c"><span>الكل</span></span><small>كل الماركات</small></button>' +
     topBrands.map((b) => '<button class="brand' + (brand === b.id ? ' on' : '') + '" data-brand="' + esc(b.id) + '">' +
-      '<span class="c">' + (b.logo ? '<img src="' + esc(b.logo) + '" alt="" loading="lazy">' : '<span>' + esc(b.name.slice(0, 2)) + '</span>') + '</span>' +
+      '<span class="c">' + (b.logo ? '<img src="' + esc(b.logo) + '" alt="" loading="lazy">' : '<span>' + esc(b.name) + '</span>') + '</span>' +
       '<small>' + esc(b.name) + '</small></button>').join('') +
   '</div>';
 
