@@ -43,13 +43,23 @@ function priceHTML(p) {
   const tail = us2.length ? ' <small class="ufrom">+ ' + esc(us2.map((u) => u.u).join(' / ')) + '</small>' : '';
   return '<div class="price">' + num(p.price) + ' <small>جنيه / ' + esc(unitLabel(p)) + '</small>' + tail + '</div>';
 }
+function phInitial(p) {
+  const s = String((p && (p.company || p.name)) || '').trim();
+  return (s.charAt(0) || '؟').toUpperCase();
+}
+function phPlaceholder(p) {
+  return '<div class="phb" aria-hidden="true" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;' +
+    'background:linear-gradient(160deg,rgba(14,165,233,.18),rgba(14,165,233,.05));color:#0EA5E9;' +
+    'font-weight:800;font-size:34px;line-height:1;letter-spacing:-1px;user-select:none">' + esc(phInitial(p)) + '</div>';
+}
 function cardHTML(p) {
   const out = p.stock === 0;
   const sz = sizeLabel(p);
   return '<article class="pc rv" data-open="' + esc(p.id) + '">' +
     '<div class="ph">' +
-      '<div class="sk"></div>' +
-      (p.image ? '<img data-pid="' + esc(p.id) + '" alt="' + esc(p.name) + '" loading="lazy" decoding="async">' : '') +
+      (p.image
+        ? '<div class="sk"></div><img data-pid="' + esc(p.id) + '" alt="' + esc(p.name) + '" loading="lazy" decoding="async">'
+        : phPlaceholder(p)) +
       '<button class="fav' + (fav[p.id] ? ' on' : '') + '" data-fav="' + esc(p.id) + '" aria-label="مفضلة"><svg viewBox="0 0 24 24"><path d="M12 20s-7-4.4-7-9.3A4 4 0 0 1 12 8a4 4 0 0 1 7 2.7C19 15.6 12 20 12 20Z"/></svg></button>' +
       '<span class="unit">' + esc(unitLabel(p)) + '</span>' +
       (out ? '<span class="out">نفد من المخزن</span>' : '') +
