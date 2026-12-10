@@ -288,7 +288,11 @@ export default {
         if (code.length > 64) return json({ ok: false, error: 'الكود طويل أوي' }, 400);
         const ip = request.headers.get('cf-connecting-ip') || 'unknown';
         if ((await bumpRate(env, 's:' + ip)) > 10) return json({ ok: false, error: 'محاولات كتير، استنى ربع ساعة' }, 429);
-        await saveCode(env, code);
+        try {
+          await saveCode(env, code);
+        } catch (e) {
+          return json({ ok: false, error: 'حصلت مشكلة في حفظ الكود، جرّب تاني' }, 500);
+        }
         const sess = await newSession(env);
         return json({ ok: true }, 200, { 'set-cookie': cookieFor(sess) });
       }
