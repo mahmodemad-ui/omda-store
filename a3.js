@@ -50,9 +50,16 @@ function phInitial(p) {
 function phImageFor(p) {
   const b = brandById(p.brandId);
   if (b && b.logo) return b.logo;
+  const ci = DATA.catImages || {};
+  if (p.sub && ci[p.sub]) return ci[p.sub];
   const cm = (DATA.catMap || {})[p.id] || null;
-  const main = p.sub ? (p.category || '') : ((cm && cm[0]) || p.category || '');
-  return (DATA.catImages || {})[main] || '';
+  const main = (cm && cm[0]) || p.category || '';
+  if (ci[main]) return ci[main];
+  const g = (DATA.catsTree || []).find((x) => x && (x.name === main || (x.subs || []).indexOf(p.sub) >= 0));
+  if (g) {
+    for (const sn of (g.subs || [])) { if (ci[sn]) return ci[sn]; }
+  }
+  return '';
 }
 function phPlaceholder(p) {
   const src = phImageFor(p);
