@@ -161,7 +161,7 @@ dialog::backdrop{background:rgba(10,30,36,.5)}
   <section id="tab-import" hidden>
     <div class="card">
       <h3 style="margin:0 0 8px">استيراد أصناف من ملف CSV</h3>
-      <p class="muted" style="margin:0 0 10px">الأعمدة: الاسم، القسم، الماركة، الحجم، الوحدة، سعر الشراء، سعر البيع، المخزون. الترتيب مش شرط لو في سطر عناوين.</p>
+      <p class="muted" style="margin:0 0 10px">الأعمدة: الاسم، القسم، الماركة، الحجم، الوحدة، سعر الشراء، سعر البيع، المخزون، رابط الصورة (اختياري). الترتيب مش شرط لو في سطر عناوين.</p>
       <input id="impFile" type="file" accept=".csv,text/csv,text/plain">
       <div style="height:10px"></div>
       <button class="ghost" id="impTpl" type="button">نزّل ملف نموذج</button>
@@ -173,6 +173,8 @@ dialog::backdrop{background:rgba(10,30,36,.5)}
       <div id="impProblems" style="margin-top:8px"></div>
       <div style="height:12px"></div>
       <button id="impApply" style="width:100%">استيراد الأصناف</button>
+      <div style="height:8px"></div>
+      <button class="ghost" id="impApproveAll" style="width:100%">وافق على كل الأسعار المقترحة</button>
       <div id="impApplyMsg" class="msg"></div>
     </div>
   </section>
@@ -465,7 +467,7 @@ function renderProducts() {
     return '<div class="item">' +
       '<div class="thumb">' + (p.image ? '<img src="' + esc(imgSrc(p.image)) + '" alt="" loading="lazy">' : 'بدون صورة') + '</div>' +
       '<div class="t"><b>' + esc(p.name) + '</b><span>' + esc(p.category || '') + (p.size ? ' • ' + esc(p.size) : '') + ' • ' + price + ' ' + stock + '</span></div>' +
-      '<div class="acts"><button class="ghost" data-edit="' + esc(p.id) + '">تعديل</button></div></div>';
+      '<div class="acts">' + (p.priceSuggested ? '<button class="ghost" data-approve="' + esc(p.id) + '">موافقة</button> ' : '') + '<button class="ghost" data-edit="' + esc(p.id) + '">تعديل</button></div></div>';
   }).join('') || '<div class="muted">مفيش منتجات لسه.</div>';
 }
 
@@ -608,7 +610,8 @@ const HEADMAP = {
   unit: ['الوحدة', 'unit'],
   buy: ['سعر الشراء', 'الشراء', 'التكلفة', 'buy', 'cost', 'purchase'],
   price: ['سعر البيع', 'السعر', 'price', 'sale'],
-  stock: ['المخزون', 'الكمية', 'stock', 'qty', 'quantity']
+  stock: ['المخزون', 'الكمية', 'stock', 'qty', 'quantity'],
+  image: ['رابط الصورة', 'الصورة', 'صورة', 'image', 'img', 'photo']
 };
 function mapRows(rows) {
   if (!rows.length) return { rows: [], map: null };
@@ -620,7 +623,7 @@ function mapRows(rows) {
     if (idx >= 0) { map[k] = idx; hits++; }
   }
   const hasHeader = hits >= 3;
-  const keys = ['name', 'category', 'brand', 'size', 'unit', 'buy', 'price', 'stock'];
+  const keys = ['name', 'category', 'brand', 'size', 'unit', 'buy', 'price', 'stock', 'image'];
   const out = (hasHeader ? rows.slice(1) : rows).map((r) => {
     const o = {};
     keys.forEach((k, i) => { const idx = hasHeader ? map[k] : i; o[k] = (idx == null || idx < 0) ? '' : String(r[idx] == null ? '' : r[idx]).trim(); });
@@ -630,7 +633,7 @@ function mapRows(rows) {
 }
 let IMP_ROWS = [];
 $('impTpl').onclick = () => {
-  const csv = 'الاسم,القسم,الماركة,الحجم,الوحدة,سعر الشراء,سعر البيع,المخزون\nمسحوق أوتوماتيك 5 كجم,مساحيق وسوائل غسيل,باهي,5 كجم,كيس,120,135.6,12\n';
+  const csv = 'الاسم,القسم,الماركة,الحجم,الوحدة,سعر الشراء,سعر البيع,المخزون,رابط الصورة\nمسحوق أوتوماتيك 5 كجم,مساحيق وسوائل غسيل,باهي,5 كجم,كيس,120,135.6,12,\n';
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8' }));
   a.download = 'omda-import-template.csv';
@@ -679,6 +682,14 @@ async function impPreview() {
   $('impProblems').innerHTML = problems.slice(0, 12).map((p) => '<div class="item"><div class="t"><span>صف ' + p.row + ': ' + esc(p.error) + '</span></div></div>').join('');
   msg($('impApplyMsg'), '');
 }
+$('impApproveAll').onclick = async () => {
+  const n = (CAT.products || []).filter((p) => p.priceSuggested).length;
+  if (!n) return msg($('impApplyMsg'), 'مفيش أسعار مقترحة محتاجة موافقة', 'ok');
+  if (!confirm('موافقة على ' + n + ' سعر مقترح؟ هيظهر للعميل في المتجر.')) return;
+  await api('/api/admin/price-approve', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ all: true }) });
+  await loadCatalog(); renderProducts();
+  msg($('impApplyMsg'), 'اتوافق على ' + n + ' سعر. الكتالوج بقى ' + (CAT.products || []).length + ' صنف.', 'ok');
+};
 $('impApply').onclick = async () => {
   if (!IMP_ROWS.length) return;
   const chunks = [];
@@ -732,6 +743,8 @@ $('catImgFile').addEventListener('change', async () => {
 });
 
 document.addEventListener('click', async (e) => {
+  const ap = e.target.closest('[data-approve]');
+  if (ap) { await api('/api/admin/price-approve', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: ap.getAttribute('data-approve') }) }); await loadCatalog(); renderProducts(); return; }
   const ed = e.target.closest('[data-edit]');
   if (ed) {
     const p = CAT.products.filter((x) => x.id === ed.getAttribute('data-edit'))[0];
