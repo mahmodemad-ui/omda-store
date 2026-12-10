@@ -69,12 +69,29 @@ dialog::backdrop{background:rgba(10,30,36,.5)}
   <div class="foot">محل العمدة للمنظفات</div>
 </div>
 
+<div id="setupView" class="wrap" hidden>
+  <h1>حدد كود الدخول</h1>
+  <p class="muted">دي أول مرة تفتح اللوحة. اختار كود تدخل بيه من هنا ورايح (6 خانات على الأقل)، واكتبه مرتين.</p>
+  <div class="card">
+    <label for="newCode">الكود الجديد</label>
+    <input id="newCode" type="password" autocomplete="new-password" placeholder="••••••">
+    <div style="height:12px"></div>
+    <label for="newCode2">تأكيد الكود</label>
+    <input id="newCode2" type="password" autocomplete="new-password" placeholder="••••••">
+    <div style="height:12px"></div>
+    <button id="setupBtn" style="width:100%">حفظ الكود</button>
+    <div id="setupMsg" class="msg"></div>
+  </div>
+  <div class="foot">محل العمدة للمنظفات</div>
+</div>
+
 <div id="appView" class="wrap" hidden>
   <div class="head">
     <div>
       <h1>لوحة الإدارة</h1>
       <div class="muted" id="shopName">محل العمدة للمنظفات</div>
     </div>
+    <button class="ghost" id="codeBtn">تغيير الكود</button>
     <button class="ghost" id="logoutBtn">خروج</button>
   </div>
   <div class="tabs">
@@ -118,6 +135,23 @@ dialog::backdrop{background:rgba(10,30,36,.5)}
     </div>
   </section>
 </div>
+
+<dialog id="cdlg">
+  <div class="dlg-in">
+    <div class="dlg-head"><b>تغيير كود الدخول</b><button type="button" class="close" id="cdlgClose">×</button></div>
+    <label for="oldCode">الكود الحالي</label>
+    <input id="oldCode" type="password" autocomplete="current-password">
+    <div style="height:10px"></div>
+    <label for="chCode">الكود الجديد</label>
+    <input id="chCode" type="password" autocomplete="new-password">
+    <div style="height:10px"></div>
+    <label for="chCode2">تأكيد الكود الجديد</label>
+    <input id="chCode2" type="password" autocomplete="new-password">
+    <div id="cdlgMsg" class="msg"></div>
+    <div style="height:12px"></div>
+    <button id="chSaveBtn" style="width:100%">حفظ</button>
+  </div>
+</dialog>
 
 <dialog id="dlg">
   <div class="dlg-in">
@@ -178,9 +212,54 @@ const money = (n) => Number(n).toLocaleString('en-US', {maximumFractionDigits:2}
 function msg(el, text, kind) { el.textContent = text; el.className = 'msg ' + (kind || 'err'); }
 
 async function boot() {
-  try { const s = await api('/api/session'); if (s.ok) return showApp(); } catch (e) {}
+  let s = null;
+  try { s = await api('/api/session'); } catch (e) {}
+  if (s && s.ok) return showApp();
+  if (s && s.needsSetup) return showSetup();
   $('loginView').hidden = false;
 }
+
+function showSetup() {
+  $('loginView').hidden = true;
+  $('appView').hidden = true;
+  $('setupView').hidden = false;
+  $('newCode').focus();
+}
+
+$('setupBtn').onclick = async () => {
+  const a = $('newCode').value;
+  const b = $('newCode2').value;
+  if (a.length < 6) return msg($('setupMsg'), 'الكود لازم 6 خانات على الأقل');
+  if (a !== b) return msg($('setupMsg'), 'الكودين مش زي بعض');
+  $('setupBtn').disabled = true;
+  try {
+    await api('/api/setup', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: a }) });
+    $('setupView').hidden = true;
+    await showApp();
+  } catch (e) { msg($('setupMsg'), e.message); }
+  finally { $('setupBtn').disabled = false; }
+};
+
+$('codeBtn').onclick = () => {
+  $('oldCode').value = ''; $('chCode').value = ''; $('chCode2').value = '';
+  msg($('cdlgMsg'), '', 'ok');
+  $('cdlg').showModal();
+};
+$('cdlgClose').onclick = () => $('cdlg').close();
+$('chSaveBtn').onclick = async () => {
+  const oldc = $('oldCode').value;
+  const a = $('chCode').value;
+  const b = $('chCode2').value;
+  if (a.length < 6) return msg($('cdlgMsg'), 'الكود الجديد لازم 6 خانات على الأقل');
+  if (a !== b) return msg($('cdlgMsg'), 'الكودين مش زي بعض');
+  $('chSaveBtn').disabled = true;
+  try {
+    await api('/api/admin/code', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ old: oldc, code: a }) });
+    msg($('cdlgMsg'), 'اتغير ✓', 'ok');
+    setTimeout(() => $('cdlg').close(), 800);
+  } catch (e) { msg($('cdlgMsg'), e.message); }
+  finally { $('chSaveBtn').disabled = false; }
+};
 
 async function showApp() {
   $('loginView').hidden = true;
@@ -371,7 +450,10 @@ $('loginBtn').onclick = async () => {
   try {
     await api('/api/login', { method: 'POST', headers: {'content-type':'application/json'}, body: JSON.stringify({ code: code }) });
     await showApp();
-  } catch (e) { msg($('loginMsg'), e.message); }
+  } catch (e) {
+    if (/متحدد/.test(e.message)) { boot(); return; }
+    msg($('loginMsg'), e.message);
+  }
   finally { $('loginBtn').disabled = false; }
 };
 $('code').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('loginBtn').click(); });
