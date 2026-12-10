@@ -175,6 +175,10 @@ export default {
 
           const at = cat.products.findIndex((p) => p.id === prod.id);
           const old = at >= 0 ? cat.products[at] : null;
+          if (old) {
+            if (!prod.image && old.image) prod.image = old.image;
+            if (!prod.note && old.note) prod.note = old.note;
+          }
           if (at >= 0) cat.products[at] = prod; else cat.products.push(prod);
           if (old && old.image && old.image !== prod.image && old.image.startsWith('/img/')) {
             try { await env.OMDA.delete('img:' + old.image.slice(5)); } catch (e) {}
