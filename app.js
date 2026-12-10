@@ -54,7 +54,13 @@ function paintRails(){
 }
 function paintTabs(){
   const cs=['الكل'].concat(DATA.categories||[]);
-  $('tabs').innerHTML=cs.map(c=>'<button class="tab'+(c===cat?' on':'')+'" data-c="'+esc(c)+'">'+esc(c)+'</button>').join('');
+  const imgs=DATA.catImages||{};
+  $('tabs').innerHTML=cs.map(c=>{
+    const im=c!=='الكل'?(imgs[c]||''):'';
+    return '<button class="tab'+(c===cat?' on':'')+(im?' hasimg':'')+'" data-c="'+esc(c)+'">'+
+      (im?'<img src="'+esc(im)+'" alt="" loading="lazy" decoding="async">':'')+
+      '<span>'+esc(c)+'</span></button>';
+  }).join('');
 }
 let io=null;
 function observe(){
