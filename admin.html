@@ -244,8 +244,10 @@ dialog::backdrop{background:rgba(10,30,36,.5)}
       <div><label for="f_brand">الماركة</label><select id="f_brand"></select></div>
       <div><label for="f_size">الحجم / الوزن</label><input id="f_size" type="text" placeholder="1 كجم"></div>
     </div>
-    <label for="f_cat">القسم</label>
-    <select id="f_cat"></select>
+    <div class="row">
+      <div><label for="f_cat">القسم الرئيسي</label><select id="f_cat"></select></div>
+      <div><label for="f_sub">القسم الفرعي</label><select id="f_sub"></select></div>
+    </div>
     <div class="row">
       <div><label for="f_price">السعر (جنيه)</label><input id="f_price" type="number" inputmode="decimal" step="0.25" min="0"></div>
       <div><label for="f_unit">الوحدة</label>
@@ -519,12 +521,43 @@ async function delBrand() {
   finally { $('bdelBtn').disabled = false; }
 }
 
+const CATRULES = [["السوائل", "سائل جلي", "فيري|^بريل|سيترس"], ["السوائل", "منظف عام", "معجون منظف|منظف متعدد الاغراض|سيترو وان"], ["منتجات متنوعة", "منظمات واكسسوارات منزلية", "ملصقات"], ["السوائل", "سائل غسيل ملابس", "(جل|سائل|سايل) (غسيل|اتوماتيك)|power gel"], ["السوائل", "سائل جلي", "سائل (اطباق|جلي|مواعين)|سايل صاروخ|سائل مواعين|صابون اطباق|سايل اطباق|بريل|فيرى|سيترس|ديزي سائل|فل دهبي|فل شفاف|ليدر سائل|جيت سائل|فيبا"], ["السوائل", "مزيل دهون", "مزيل دهون|فلاش ?7 ?1"], ["السوائل", "كلور سائل", "كلور(كس)? (ابيض|الوان|مطهر|كيس|كلين)|كلور مطهر|بريكس"], ["السوائل", "منظف زجاج", "منظف زجاج|زجاج ?5 ?1|كلوركس5 ?1"], ["السوائل", "منظف أرضيات", "منظف ارضيات|ارضيات"], ["السوائل", "مظهر ومعقم", "مظهر|معقم|مطهر|ديتول سائل|رينول|منظف ومطهر|متعدد الاغراض معقم|بخاخ منظف|فلاش وان"], ["السوائل", "سائل غسيل ملابس", "سائل غسيل|جل غسيل|power gel|سايل غسيل"], ["المستهلكات", "مساحيق وجل غسيل", "مسحوق|باكو مسحوق|اوكسي|برسيل|اريل|باهي|ليندو|النجمه|بروميكس|صابون خام|مبشور صابون"], ["المستهلكات", "مزيلات بقع", "مزيل بقع|فانيش|vanish|بقع"], ["المستهلكات", "منعمات ومعطرات", "منعم|كمفورت|داوني|معطر اقمشه|سوفت|فيلفيتا"], ["المستهلكات", "معطرات جو", "معطر جو|معطرات جو|فيتو فريش|فريدا اكوا|بخاخ جو|نيو ستار"], ["المستهلكات", "معطرات ومطهرات الأسطح", "معطر (ومطهر|ارضيات|للاسطح)|مطهر الاسطح|بولو|ملمع"], ["المستهلكات", "مناديل مطبخ", "منديل مطبخ|مناديل مطبخ|رول مطبخ|مطبخ ?\\d"], ["المستهلكات", "مناديل حمام", "تواليت|حمام|بكره|جامبو رول"], ["المستهلكات", "مناديل ورقية", "منديل|مناديل|سحب|جيب|مكعب|مبلل|كلينكس|ورق|بابيا .*(طبقات|طبقه|طبقين)|علبه ذهبيه|علبه كلاسيك"], ["المستهلكات", "أدوات استخدام واحد", "اطباق فوم|صحون فوم|اكواب بلاستيك|بولات|ملاعق|شوك|فوم|بلاستيك"], ["المستهلكات", "سفنج وسلك مواعين", "سفنج|اسفنج|سلك|ميلامين|ليفه|لوفه"], ["المستهلكات", "فوط صحية", "فوط صحيه|فوط نسائيه|سوفي|sofy|موليد|molped|بريميوم"], ["المستهلكات", "أدوات النظافة", "مقش|مقشه|مساحه|زفاف|زعاف|فوطه|فوط|مايكروفايبر|قفاز|ممسحه|بخاخ بلاستيك|مسلك"], ["المستهلكات", "أكياس قمامة", "اكياس قمامه|قمامه"], ["المستهلكات", "أكياس ثلاجة", "اكياس ثلاجه|ثلاجه"], ["المستهلكات", "مبيدات حشرية", "مبيد|حشري|حشرات|نمل|فئران|صراصير|بيروسول|بيرسول|فلاش فايتر|نفتالين|سم "], ["منتجات متنوعة", "منظمات واكسسوارات منزلية", "ملصقات حائط|منظمات"], ["منتجات متنوعة", "أدوات تنظيف", "ادوات تنظيف"], ["العناية الشخصية", "حفاضات", "جود كير|مولفيكس|حفاض|بي بم"], ["العناية الشخصية", "شامبو وبلسم", "شامبو|بلسم|زيت للشعر"], ["العناية الشخصية", "شاور جل", "شاور|جل استحمام|اسبلاش"], ["العناية الشخصية", "مزيل عرق", "مزيل عرق"], ["العناية الشخصية", "حلاقة وإزالة شعر", "شفرات|حلاقه|شمع|شرائح شمع|ايف"], ["العناية الشخصية", "عناية بالفم", "معجون اسنان|فرش اسنان|سيجنال|كلوز اب"], ["العناية الشخصية", "عناية نسائية", "فوط نسائيه|اعواد قطنيه|قطنيه"], ["العناية الشخصية", "عناية بالبشرة", "فازلين|جلو اند لفلي"], ["العناية الشخصية", "صابون", "صابون|فريش90جم"]];
+function normA(s) { return String(s || '').toLowerCase().replace(/[\u0623\u0625\u0622]/g, '\u0627').replace(/\u0649/g, '\u064a').replace(/\u0629/g, '\u0647').replace(/[\u064B-\u0652\u0640]/g, ''); }
+function catTree() { const t = (CAT.catsTree || []).filter((g) => g && g.name); return t.length ? t : []; }
+function mainNames() { return catTree().map((g) => g.name); }
+function subsOf(m) { const g = catTree().filter((x) => x.name === m)[0]; return (g && g.subs) || []; }
+function fillSubs(pref) {
+  const m = $('f_cat').value;
+  const subs = subsOf(m);
+  const cur = pref !== undefined ? pref : $('f_sub').value;
+  $('f_sub').innerHTML = '<option value="">— بدون —</option>' + subs.map((s) => '<option>' + esc(s) + '</option>').join('');
+  if (cur && subs.indexOf(cur) >= 0) $('f_sub').value = cur;
+}
+function guessCat(name) {
+  const n = normA(name);
+  for (let i = 0; i < CATRULES.length; i++) { try { if (new RegExp(CATRULES[i][2]).test(n)) return [CATRULES[i][0], CATRULES[i][1]]; } catch (e) {} }
+  return ['', ''];
+}
 function fillCats() {
   const sel = $('f_cat');
   const cur = sel.value;
-  sel.innerHTML = CAT.categories.map((c) => '<option>' + esc(c) + '</option>').join('');
-  if (cur) sel.value = cur;
+  const ms = mainNames();
+  if (!ms.length) { sel.innerHTML = (CAT.categories || []).map((c) => '<option>' + esc(c) + '</option>').join(''); fillSubs(); return; }
+  sel.innerHTML = ms.map((c) => '<option>' + esc(c) + '</option>').join('');
+  if (cur && ms.indexOf(cur) >= 0) sel.value = cur;
+  fillSubs();
 }
+
+$('f_cat').addEventListener('change', () => fillSubs(''));
+$('f_name').addEventListener('input', () => {
+  if (editing) return;
+  const g = guessCat($('f_name').value);
+  if (!g[0]) return;
+  const ms = mainNames();
+  if (ms.indexOf(g[0]) < 0) return;
+  $('f_cat').value = g[0];
+  fillSubs(g[1]);
+});
 
 function renderProducts() {
   const q = ($('q').value || '').trim();
@@ -560,9 +593,16 @@ function openForm(p) {
   $('f_min').value = (p && typeof p.minStock === 'number') ? p.minStock : '';
   fillUnits(p && p.units);
   fillCats();
-  if (p && p.category) {
-    if (CAT.categories.indexOf(p.category) < 0) { CAT.categories.push(p.category); fillCats(); }
-    $('f_cat').value = p.category;
+  if (p) {
+    const cm = (CAT.catMap || {})[p.id] || null;
+    const mSub = p.sub || (cm && cm[1]) || '';
+    const mMain = p.sub ? (p.category || '') : ((cm && cm[0]) || p.category || '');
+    const ms = mainNames();
+    if (mMain && ms.indexOf(mMain) >= 0) { $('f_cat').value = mMain; fillSubs(mSub); }
+    else if (mMain && !ms.length) { $('f_cat').value = mMain; }
+    fillSubs(mSub);
+  } else {
+    $('f_sub').value = '';
   }
   $('f_img').value = '';
   const prev = $('f_prev');
@@ -612,6 +652,7 @@ async function save() {
     brandId: $('f_brand').value || undefined,
     size: $('f_size').value.trim(),
     category: $('f_cat').value,
+    sub: $('f_sub').value || undefined,
     unit: $('f_unit').value,
     price: ask ? null : Number(priceRaw),
     stock: $('f_stock').value === '' ? undefined : Number($('f_stock').value),

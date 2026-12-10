@@ -26,14 +26,20 @@ function renderHome() {
   '</div>';
 
   const cmap = DATA.catMap || {};
-  const mainOf = (p) => (cmap[p.id] && cmap[p.id][0]) || p.category || '';
-  const subOf = (p) => (cmap[p.id] && cmap[p.id][1]) || '';
-  const catOf = (p) => subOf(p) || p.category || '';
+  const mainOf = (p) => (p.sub ? (p.category || '') : ((cmap[p.id] && cmap[p.id][0]) || p.category || ''));
+  const subOf = (p) => p.sub || ((cmap[p.id] && cmap[p.id][1]) || '');
+  const catOf = (p) => p.sub || subOf(p) || p.category || '';
   const catCount = (n) => DATA.products.filter((p) => catOf(p) === n).length;
   const TREE = Array.isArray(DATA.catsTree) ? DATA.catsTree : null;
   const tileHTML = (n, c) => {
     let im = (DATA.catImages || {})[n] || '';
-    if (!im && c) { const fp = DATA.products.find((x) => catOf(x) === n && x.image); if (fp) im = srcOf(fp); }
+    if (!im && c) {
+      const cands = DATA.products.filter((x) => catOf(x) === n && x.image);
+      const direct = cands.filter((x) => /^(https?:|\/img\/|data:)/.test(String(x.image)));
+      const fp = direct[0] || cands[0];
+      if (fp) im = srcOf(fp);
+      if (!im) { const b = brandById(fp ? fp.brandId : (cands[0] || {}).brandId); if (b && b.logo) im = b.logo; }
+    }
     const inner = im ? '<img class="a" src="' + esc(im) + '" alt="" loading="lazy">' : '<span class="ph">' + esc(n) + '</span>';
     return '<button class="blob' + (c ? '' : ' soon') + '"' + (c ? ' data-c="' + esc(n) + '"' : '') + '><span class="b">' + inner + '</span><small>' + esc(n) + '</small>' + (c ? '' : '<em class="soonb">قريباً</em>') + '</button>';
   };

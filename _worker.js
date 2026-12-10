@@ -216,6 +216,7 @@ function cleanProduct(p) {
   }
   if (typeof p.stock === 'number' && isFinite(p.stock)) out.stock = Math.max(0, Math.floor(p.stock));
   if (p.brandId) out.brandId = String(p.brandId).slice(0, 40);
+  if (p.sub) out.sub = String(p.sub).slice(0, 60);
   if (typeof p.buy === 'number' && isFinite(p.buy)) out.buy = Math.round(p.buy * 100) / 100;
   if (p.priceSuggested) out.priceSuggested = true;
   if (p.image) out.image = String(p.image).slice(0, 300);
