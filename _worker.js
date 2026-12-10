@@ -246,6 +246,190 @@ async function getDelivery(env) {
   };
 }
 
+/* ===== BD_CORE start =====
+   Bulk-delete / backup-restore core logic. Pure functions; the worker inlines this
+   block between the BD_CORE markers, so what is tested here is what ships. */
+const BD_CONFIRM = 'مسح';
+const BD_VER = 1;
+
+function bdStable(v) {
+  if (v === null || typeof v !== 'object') return JSON.stringify(v === undefined ? null : v);
+  if (Array.isArray(v)) return '[' + v.map(bdStable).join(',') + ']';
+  const keys = Object.keys(v).sort();
+  return '{' + keys.map((k) => JSON.stringify(k) + ':' + bdStable(v[k])).join(',') + '}';
+}
+
+async function bdHash(cat) {
+  const copy = {
+    products: cat.products || [],
+    brands: cat.brands || [],
+    categories: cat.categories || [],
+    catImages: cat.catImages || {},
+    shop: cat.shop || {},
+  };
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(bdStable(copy)));
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('').slice(0, 32);
+}
+
+function bdImgId(path) {
+  const s = String(path || '');
+  return s.startsWith('/img/') ? s.slice(5) : '';
+}
+
+/* what a scope touches, plus the media paths it needs */
+function bdScope(cat, scope) {
+  const out = { type: scope && scope.type, products: [], brands: [], categories: [], catImages: {}, media: [] };
+  const addMedia = (p) => { const id = bdImgId(p); if (id && out.media.indexOf(id) < 0) out.media.push(id); };
+  if (!scope || !scope.type) return out;
+  if (scope.type === 'products') {
+    const ids = scope.all ? null : (Array.isArray(scope.ids) ? scope.ids.map(String) : []);
+    (cat.products || []).forEach((p, i) => {
+      if (!ids || ids.indexOf(p.id) >= 0) { out.products.push({ index: i, product: p }); addMedia(p.image); }
+    });
+  } else if (scope.type === 'category') {
+    const name = String(scope.name || '');
+    out.categories = (cat.categories || []).filter((c) => c === name);
+    if (cat.catImages && cat.catImages[name]) { out.catImages[name] = cat.catImages[name]; addMedia(cat.catImages[name]); }
+  } else if (scope.type === 'brand') {
+    const id = String(scope.id || '');
+    (cat.brands || []).forEach((b, i) => {
+      if (b.id === id) { out.brands.push({ index: i, brand: b }); addMedia(b.logo); }
+    });
+  }
+  return out;
+}
+
+/* refusals that must never be overridden */
+function bdGuard(cat, scope) {
+  if (!scope || !scope.type) return { ok: false, code: 'scope', error: 'حدّد نوع الحذف' };
+  if (scope.type === 'category') {
+    const name = String(scope.name || '');
+    if (!name) return { ok: false, code: 'scope', error: 'اسم القسم مطلوب' };
+    const n = (cat.products || []).filter((p) => p.category === name).length;
+    if (n) return { ok: false, code: 'inuse', error: 'القسم فيه ' + n + ' صنف — انقلهم الأول، مش هنمسح منتجات' };
+    if (!(cat.categories || []).includes(name)) return { ok: false, code: 'missing', error: 'القسم مش موجود' };
+    return { ok: true };
+  }
+  if (scope.type === 'brand') {
+    const id = String(scope.id || '');
+    const b = (cat.brands || []).find((x) => x.id === id);
+    if (!b) return { ok: false, code: 'missing', error: 'الشركة مش موجودة' };
+    const n = (cat.products || []).filter((p) => p.brandId === id || p.company === b.name).length;
+    if (n) return { ok: false, code: 'inuse', error: 'الشركة مربوطة بـ' + n + ' صنف — غيّرهم الأول، مش هنمسح منتجات' };
+    return { ok: true };
+  }
+  if (scope.type === 'products') {
+    const s = bdScope(cat, scope);
+    if (!s.products.length) return { ok: false, code: 'missing', error: 'مفيش منتجات بالمعرّفات دي' };
+    return { ok: true };
+  }
+  return { ok: false, code: 'scope', error: 'نوع الحذف مش معروف' };
+}
+
+/* expected.hash must match the live catalog; a same-count edit changes the hash */
+function bdCheckFresh(cat, hash, expect) {
+  const want = expect && expect.hash ? String(expect.hash) : '';
+  if (!want) return { ok: false, code: 'expect', error: 'مفيش بصمة للكتالوج — اقفل وافتح الشاشة تاني' };
+  if (want !== hash) return { ok: false, code: 'stale', error: 'الكتالوج اتغير من ساعة ما فتحت الشاشة — اقفل وافتح تاني' };
+  return { ok: true };
+}
+
+function bdCheckConfirm(confirm) {
+  if (String(confirm || '').trim() !== BD_CONFIRM) return { ok: false, code: 'confirm', error: 'اكتب «' + BD_CONFIRM + '» عشان تتأكد' };
+  return { ok: true };
+}
+
+/* archive = the restorable export: items with their original indexes plus media bytes */
+function bdArchive(cat, scope, mediaMap, hash) {
+  const s = bdScope(cat, scope);
+  const media = {};
+  (s.media || []).forEach((id) => { if (mediaMap && mediaMap[id]) media[id] = mediaMap[id]; });
+  const missing = (s.media || []).filter((id) => !media[id]);
+  return {
+    v: BD_VER,
+    at: new Date().toISOString(),
+    hash,
+    scope: scope,
+    items: { products: s.products, brands: s.brands, categories: s.categories, catImages: s.catImages },
+    media,
+    missingMedia: missing,
+    counts: { products: s.products.length, brands: s.brands.length, categories: s.categories.length, media: Object.keys(media).length },
+  };
+}
+
+function bdApplyDelete(cat, archive) {
+  const ids = new Set((archive.items.products || []).map((x) => x.product.id));
+  const brandIds = new Set((archive.items.brands || []).map((x) => x.brand.id));
+  const cats = new Set(archive.items.categories || []);
+  cat.products = (cat.products || []).filter((p) => !ids.has(p.id));
+  cat.brands = (cat.brands || []).filter((b) => !brandIds.has(b.id));
+  cat.categories = (cat.categories || []).filter((c) => !cats.has(c));
+  Object.keys(archive.items.catImages || {}).forEach((k) => { if (cat.catImages) delete cat.catImages[k]; });
+  return cat;
+}
+
+/* restore puts everything back at its recorded position so the hash comes back identical */
+function bdApplyRestore(cat, backup) {
+  const items = (backup && backup.items) || {};
+  const back = { products: 0, brands: 0, categories: 0, media: 0 };
+  (items.products || []).slice().sort((a, b) => a.index - b.index).forEach((x) => {
+    if (cat.products.some((p) => p.id === x.product.id)) return;
+    const at = Math.max(0, Math.min(Number(x.index) || 0, cat.products.length));
+    cat.products.splice(at, 0, x.product);
+    back.products++;
+  });
+  (items.brands || []).slice().sort((a, b) => a.index - b.index).forEach((x) => {
+    if (cat.brands.some((b) => b.id === x.brand.id)) return;
+    const at = Math.max(0, Math.min(Number(x.index) || 0, cat.brands.length));
+    cat.brands.splice(at, 0, x.brand);
+    back.brands++;
+  });
+  (items.categories || []).forEach((name) => {
+    if (!cat.categories.includes(name)) { cat.categories.push(name); back.categories++; }
+  });
+  Object.keys(items.catImages || {}).forEach((k) => {
+    if (!cat.catImages[k]) { cat.catImages[k] = items.catImages[k]; back.categories++; }
+  });
+  back.media = Object.keys((backup && backup.media) || {}).length;
+  return back;
+}
+
+function bdValidBackup(b) {
+  if (!b || typeof b !== 'object') return { ok: false, error: 'الملف مش نسخة احتياطية' };
+  if (Number(b.v) !== BD_VER) return { ok: false, error: 'نسخة احتياطية بإصدار مختلف' };
+  if (!b.items || !Array.isArray(b.items.products)) return { ok: false, error: 'الملف ناقص' };
+  const withImg = b.items.products.filter((x) => x && x.product && bdImgId(x.product.image)).length;
+  const haveMedia = Object.keys(b.media || {}).length;
+  if (withImg > haveMedia) return { ok: false, error: 'النسخة فيها ' + withImg + ' صورة و' + haveMedia + ' بس متخزنة — مش هينفع ترجّع زي ما كانت' };
+  return { ok: true };
+}
+/* ===== BD_CORE end ===== */
+
+
+function bdNewBatch() {
+  return 'bk' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+}
+
+async function bdBuildArchive(env, cat, scope, hash) {
+  const s = bdScope(cat, scope);
+  const mediaMap = {};
+  for (const id of s.media || []) {
+    try {
+      const b64 = await env.OMDA.get('img:' + id);
+      if (b64) mediaMap[id] = b64;
+    } catch (e) { /* treat as missing */ }
+  }
+  const archive = bdArchive(cat, scope, mediaMap, hash);
+  if (archive.missingMedia.length) {
+    return { error: 'فيه ' + archive.missingMedia.length + ' صورة مش موجودة في التخزين — مش هنمسح قبل ما النسخة تكتمل' };
+  }
+  const size = JSON.stringify(archive).length;
+  if (size > 20000000) {
+    return { error: 'النسخة الاحتياطية كبيرة (' + Math.round(size / 1048576) + ' ميجا) — قلّل النطاق وجرّب تاني' };
+  }
+  return { archive };
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -831,6 +1015,112 @@ export default {
         if (path === '/api/admin/announcement' && method === 'DELETE') {
           await env.OMDA.delete(ANN_KEY);
           return json({ ok: true, announcement: { active: false } });
+        }
+
+
+        if (path === '/api/admin/catalog-rev' && method === 'GET') {
+          const cat = await getCatalog(env, request);
+          return json({
+            ok: true,
+            hash: await bdHash(cat),
+            counts: { products: cat.products.length, brands: cat.brands.length, categories: cat.categories.length },
+          });
+        }
+
+        if (path === '/api/admin/backup' && method === 'POST') {
+          const body = await request.json().catch(() => ({}));
+          const cat = await getCatalog(env, request);
+          const hash = await bdHash(cat);
+          const fresh = bdCheckFresh(cat, hash, body.expect);
+          if (!fresh.ok) return json({ ok: false, code: fresh.code, error: fresh.error }, 409);
+          const scope = body.scope && body.scope.type ? body.scope : { type: 'products', all: true };
+          const built = await bdBuildArchive(env, cat, scope, hash);
+          if (built.error) return json({ ok: false, code: 'archive', error: built.error }, 400);
+          const id = bdNewBatch();
+          const payload = JSON.stringify(built.archive);
+          await env.OMDA.put('trash:' + id, payload, { expirationTtl: 2592000 });
+          const back = await env.OMDA.get('trash:' + id);
+          if (!back) return json({ ok: false, code: 'store', error: 'النسخة الاحتياطية ما اتخزنتش' }, 500);
+          return json({ ok: true, batch: id, archive: built.archive });
+        }
+
+        if (path === '/api/admin/backup' && method === 'GET') {
+          const id = String(url.searchParams.get('batch') || '').replace(/[^a-z0-9]/gi, '');
+          if (!id) return json({ ok: false, error: 'مفيش رقم نسخة' }, 400);
+          const raw = await env.OMDA.get('trash:' + id);
+          if (!raw) return json({ ok: false, error: 'النسخة مش موجودة أو انتهت مدتها' }, 404);
+          return new Response(raw, { headers: {
+            'content-type': 'application/json; charset=utf-8',
+            'content-disposition': 'attachment; filename="omda-backup-' + id + '.json"',
+            'cache-control': 'no-store',
+          } });
+        }
+
+        if (path === '/api/admin/trash' && method === 'GET') {
+          let list = { keys: [] };
+          try { list = await env.OMDA.list({ prefix: 'trash:', limit: 30 }); } catch (e) { list = { keys: [] }; }
+          const out = [];
+          for (const k of (list.keys || []).slice(0, 20)) {
+            const id = String(k.name || '').slice(6);
+            const raw = await env.OMDA.get(k.name);
+            if (!raw) continue;
+            let a = null;
+            try { a = JSON.parse(raw); } catch (e) { a = null; }
+            if (!a) continue;
+            out.push({ batch: id, at: a.at, scope: a.scope, counts: a.counts });
+          }
+          return json({ ok: true, batches: out });
+        }
+
+        if (path === '/api/admin/delete' && method === 'POST') {
+          const body = await request.json().catch(() => ({}));
+          const c1 = bdCheckConfirm(body.confirm);
+          if (!c1.ok) return json({ ok: false, code: c1.code, error: c1.error }, 400);
+          const cat = await getCatalog(env, request);
+          const hash = await bdHash(cat);
+          const guard = bdGuard(cat, body.scope);
+          if (!guard.ok) return json({ ok: false, code: guard.code, error: guard.error }, 400);
+          const fresh = bdCheckFresh(cat, hash, body.expect);
+          if (!fresh.ok) return json({ ok: false, code: fresh.code, error: fresh.error, hash: hash }, 409);
+          const built = await bdBuildArchive(env, cat, body.scope, hash);
+          if (built.error) return json({ ok: false, code: 'archive', error: built.error }, 400);
+          const arch = built.archive;
+          const id = bdNewBatch();
+          await env.OMDA.put('trash:' + id, JSON.stringify(arch), { expirationTtl: 2592000 });
+          const stored = await env.OMDA.get('trash:' + id);
+          if (!stored) return json({ ok: false, code: 'store', error: 'النسخة الاحتياطية ما اتخزنتش — مفيش حذف' }, 500);
+          bdApplyDelete(cat, arch);
+          await putCatalog(env, cat);
+          for (const mid of Object.keys(arch.media || {})) {
+            try { await env.OMDA.delete('img:' + mid); } catch (e) { /* keep going */ }
+          }
+          return json({ ok: true, batch: id, removed: arch.counts, hash: await bdHash(cat), archive: arch });
+        }
+
+        if (path === '/api/admin/restore' && method === 'POST') {
+          const body = await request.json().catch(() => ({}));
+          let backup = body.backup;
+          if (!backup && body.batch) {
+            const id = String(body.batch).replace(/[^a-z0-9]/gi, '');
+            const raw = await env.OMDA.get('trash:' + id);
+            if (!raw) return json({ ok: false, error: 'النسخة مش موجودة أو انتهت مدتها' }, 404);
+            try { backup = JSON.parse(raw); } catch (e) { return json({ ok: false, error: 'النسخة تالفة' }, 400); }
+          }
+          const vb = bdValidBackup(backup);
+          if (!vb.ok) return json({ ok: false, error: vb.error }, 400);
+          for (const mid of Object.keys(backup.media || {})) {
+            await env.OMDA.put('img:' + mid, backup.media[mid]);
+          }
+          const cat = await getCatalog(env, request);
+          const before = await bdHash(cat);
+          const back = bdApplyRestore(cat, backup);
+          await putCatalog(env, cat);
+          const after = await bdHash(cat);
+          return json({
+            ok: true, restored: back,
+            hashBefore: before, hashAfter: after, expected: backup.hash || '',
+            identical: !!backup.hash && after === backup.hash,
+          });
         }
 
         if (path === '/api/admin/code' && method === 'POST') {
