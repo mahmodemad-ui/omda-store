@@ -121,8 +121,10 @@ dialog::backdrop{background:rgba(10,30,36,.5)}
         <button id="addCatBtn" style="flex:0 0 auto">إضافة</button>
       </div>
       <div id="catMsg" class="msg"></div>
+      <p class="muted" style="margin:10px 0 0">لكل قسم: ارفع صورة من الموبايل، غيّرها أو امسحها، وظبط الترتيب بالأسهم.</p>
     </div>
     <div class="card" id="catlist"></div>
+    <input id="catImgFile" type="file" accept="image/*" hidden>
   </section>
   <section id="tab-brands" hidden>
     <div class="row" style="margin-bottom:10px"><button class="mint" id="addBrandBtn">+ شركة جديدة</button></div>
@@ -553,19 +555,72 @@ async function saveAnn() {
   } catch (e) { msg($('annMsg'), e.message); }
 }
 
+let catImgTarget = null;
 function renderCats() {
-  $('catlist').innerHTML = CAT.categories.map((c) => {
+  const imgs = CAT.catImages || {};
+  const list = CAT.categories || [];
+  $('catlist').innerHTML = list.map((c, i) => {
     const n = CAT.products.filter((p) => p.category === c).length;
-    return '<div class="item"><div class="t"><b>' + esc(c) + '</b><span>' + n + ' منتج</span></div>' +
-      '<div class="acts"><button class="danger" data-delcat="' + esc(c) + '">مسح</button></div></div>';
+    const im = imgs[c];
+    return '<div class="item">' +
+      '<div class="thumb">' + (im ? '<img src="' + esc(imgSrc(im)) + '" alt="" loading="lazy">' : 'بدون صورة') + '</div>' +
+      '<div class="t"><b>' + esc(c) + '</b><span>' + n + ' منتج</span></div>' +
+      '<div class="acts">' +
+        '<button class="ghost" data-catimg="' + esc(c) + '">' + (im ? 'تغيير الصورة' : 'صورة') + '</button>' +
+        (im ? '<button class="ghost" data-catimgdel="' + esc(c) + '">مسح الصورة</button>' : '') +
+        '<button class="ghost" data-catmove="up" data-catname="' + esc(c) + '"' + (i === 0 ? ' disabled' : '') + '>▲</button>' +
+        '<button class="ghost" data-catmove="down" data-catname="' + esc(c) + '"' + (i === list.length - 1 ? ' disabled' : '') + '>▼</button>' +
+        '<button class="danger" data-delcat="' + esc(c) + '">مسح</button>' +
+      '</div></div>';
   }).join('') || '<div class="muted">مفيش أقسام.</div>';
 }
+
+$('catImgFile').addEventListener('change', async () => {
+  const f = $('catImgFile').files && $('catImgFile').files[0];
+  if (!f || !catImgTarget) return;
+  try {
+    msg($('catMsg'), 'بنجهّز الصورة...');
+    const data = await shrink(f);
+    await api('/api/admin/category', { method: 'POST', headers: {'content-type':'application/json'}, body: JSON.stringify({ name: catImgTarget, image: data }) });
+    await loadCatalog(); renderCats();
+    msg($('catMsg'), 'صورة القسم اتحفظت ✓', 'ok');
+  } catch (err) { msg($('catMsg'), err.message || 'مشكلة في الصورة'); }
+  catImgTarget = null;
+});
 
 document.addEventListener('click', async (e) => {
   const ed = e.target.closest('[data-edit]');
   if (ed) {
     const p = CAT.products.filter((x) => x.id === ed.getAttribute('data-edit'))[0];
     if (p) openForm(p);
+    return;
+  }
+  const ci = e.target.closest('[data-catimg]');
+  if (ci) {
+    catImgTarget = ci.getAttribute('data-catimg');
+    const f = $('catImgFile');
+    f.value = '';
+    f.click();
+    return;
+  }
+  const cd = e.target.closest('[data-catimgdel]');
+  if (cd) {
+    const nm = cd.getAttribute('data-catimgdel');
+    if (!confirm('تمسح صورة قسم «' + nm + '»؟')) return;
+    try {
+      await api('/api/admin/category', { method: 'POST', headers: {'content-type':'application/json'}, body: JSON.stringify({ name: nm, clearImage: true }) });
+      await loadCatalog(); renderCats();
+      msg($('catMsg'), 'الصورة اتمسحت ✓', 'ok');
+    } catch (err) { msg($('catMsg'), err.message); }
+    return;
+  }
+  const cm = e.target.closest('[data-catmove]');
+  if (cm) {
+    const nm = cm.getAttribute('data-catname');
+    try {
+      await api('/api/admin/category', { method: 'POST', headers: {'content-type':'application/json'}, body: JSON.stringify({ name: nm, dir: cm.getAttribute('data-catmove') }) });
+      await loadCatalog(); renderCats();
+    } catch (err) { msg($('catMsg'), err.message); }
     return;
   }
   const dc = e.target.closest('[data-delcat]');
