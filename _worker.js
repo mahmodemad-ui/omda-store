@@ -401,6 +401,30 @@ export default {
       if (path.startsWith('/api/admin/')) {
         if (!(await authed(request, env))) return json({ ok: false, error: 'مش مسجل دخول' }, 401);
 
+        if (path === '/api/admin/product-images' && method === 'POST') {
+          const body = await request.json().catch(() => ({}));
+          const cat = await getCatalog(env, request);
+          const byId = new Map(cat.products.map((p) => [p.id, p]));
+          let set = 0, cleared = 0;
+          for (const it of (Array.isArray(body.set) ? body.set : []).slice(0, 40)) {
+            const p = byId.get(String((it && it.id) || ''));
+            const pic = it && it.data;
+            if (!p || typeof pic !== 'string' || !pic.startsWith('data:image/')) continue;
+            const b64 = pic.slice(pic.indexOf(',') + 1);
+            if (!b64 || b64.length > 400000) continue;
+            const iid = 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+            await env.OMDA.put('img:' + iid, b64);
+            p.image = '/img/' + iid;
+            set++;
+          }
+          for (const id of (Array.isArray(body.clear) ? body.clear : []).slice(0, 400)) {
+            const p = byId.get(String(id));
+            if (p && p.image) { delete p.image; cleared++; }
+          }
+          await putCatalog(env, cat);
+          return json({ ok: true, set: set, cleared: cleared });
+        }
+
         if (path === '/api/admin/product' && method === 'POST') {
           const body = await request.json().catch(() => ({}));
           const cat = await getCatalog(env, request);
