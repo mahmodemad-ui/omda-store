@@ -61,6 +61,13 @@ dialog::backdrop{background:rgba(10,30,36,.5)}
 
 
 /* categories tab on phones: actions wrap under the name */
+/* --- responsive fix: no horizontal overflow, modal always centred, product rows wrap --- */
+html,body{max-width:100%;overflow-x:hidden}
+dialog{position:fixed;inset:0;margin:auto}
+@media (max-width:560px){
+  #plist .item{flex-wrap:wrap}
+  #plist .item .t{min-width:0}
+}
 @media (max-width:560px){
   #catlist .item{flex-wrap:wrap}
   #catlist .item .t{flex:1 1 auto;min-width:110px}
