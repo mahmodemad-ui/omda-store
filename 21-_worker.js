@@ -1,0 +1,866 @@
+// omda-store — Cloudflare Pages advanced-mode worker
+// GET  /api/products            catalogue (KV, falls back to /products.json)
+// GET  /api/announcement        banner
+// GET  /api/session             {ok:bool}
+// POST /api/login               {code} -> cookie (code stored hashed in KV as admin:code)
+// POST /api/setup               {code} -> first-run only, sets the code
+// POST /api/admin/code          {old, code} -> change code
+// POST /api/logout
+// POST /api/admin/product       {product, image?}   (create/update)
+// DELETE /api/admin/product?id=
+// POST /api/admin/category      {name} | {name, remove:true}
+// POST /api/admin/announcement  {text, link, active, until}
+// DELETE /api/admin/announcement
+// POST /api/order               {items:[{id,qty}], name, notes} -> {no, total}
+// GET  /api/admin/orders        list
+// POST /api/admin/order         {no, status}
+// GET  /img/<id>                stored image
+// everything else -> static assets
+
+const SESSION_MAX = 30 * 24 * 3600;
+const CATALOG_KEY = 'catalog';
+const ANN_KEY = 'announcement';
+const DELIVERY_KEY = 'delivery';
+const ORDERS_KEY = 'orders:index';
+const COUNTER_KEY = 'counter:order';
+const STOCKLOG_KEY = 'stocklog';
+const STATUSES = ['جديد', 'مؤكد', 'جاهز للاستلام', 'تم التسليم', 'ملغي'];
+
+async function readJson(env, key, fallback) {
+  const raw = await env.OMDA.get(key);
+  if (!raw) return fallback;
+  try { return JSON.parse(raw); } catch (e) { return fallback; }
+}
+
+const round2 = (n) => Math.round(n * 100) / 100;
+
+function cairoStamp(ts) {
+  const p = new Intl.DateTimeFormat('en-GB', { timeZone: 'Africa/Cairo', month: '2-digit', day: '2-digit' })
+    .formatToParts(new Date(ts));
+  const get = (t) => (p.find((x) => x.type === t) || {}).value || '';
+  return get('month') + get('day');
+}
+
+const jh = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' };
+const json = (data, status = 200, extra = {}) =>
+  new Response(JSON.stringify(data), { status, headers: { ...jh, ...extra } });
+
+const enc = new TextEncoder();
+const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+
+async function sign(secret, payload) {
+  const key = await crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return hex(await crypto.subtle.sign('HMAC', key, enc.encode(payload)));
+}
+
+function same(a, b) {
+  a = String(a); b = String(b);
+  if (a.length !== b.length) return false;
+  let out = 0;
+  for (let i = 0; i < a.length; i++) out |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return out === 0;
+}
+
+function cookies(req) {
+  const out = {};
+  (req.headers.get('cookie') || '').split(';').forEach((p) => {
+    const i = p.indexOf('=');
+    if (i > 0) out[p.slice(0, i).trim()] = decodeURIComponent(p.slice(i + 1).trim());
+  });
+  return out;
+}
+
+const CODE_KEY = 'admin:code';
+const PBKDF2_ITER = 100000; // Workers WebCrypto caps PBKDF2 at 100k iterations
+
+async function codeRecord(env) {
+  const raw = await env.OMDA.get(CODE_KEY);
+  if (!raw) return null;
+  try {
+    const r = JSON.parse(raw);
+    return r && r.hash ? r : null;
+  } catch (e) { return null; }
+}
+
+async function pbkdf2(code, saltHex, iter) {
+  const salt = new Uint8Array((String(saltHex).match(/.{2}/g) || []).map((h) => parseInt(h, 16)));
+  const key = await crypto.subtle.importKey('raw', enc.encode(code), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits(
+    { name: 'PBKDF2', salt, iterations: iter || PBKDF2_ITER, hash: 'SHA-256' }, key, 256);
+  return hex(bits);
+}
+
+async function verifyCode(env, code) {
+  const rec = await codeRecord(env);
+  if (rec) return same(await pbkdf2(code, rec.salt, rec.iter), rec.hash);
+  if (env.ADMIN_CODE) return same(code, String(env.ADMIN_CODE));
+  return false;
+}
+
+async function sessionSecret(env) {
+  const rec = await codeRecord(env);
+  if (rec) return 's:' + rec.hash;
+  if (env.ADMIN_CODE) return 'e:' + String(env.ADMIN_CODE);
+  return null;
+}
+
+async function saveCode(env, code) {
+  const salt = hex(crypto.getRandomValues(new Uint8Array(16)));
+  const hash = await pbkdf2(code, salt, PBKDF2_ITER);
+  await env.OMDA.put(CODE_KEY, JSON.stringify({ salt, hash, iter: PBKDF2_ITER, ts: new Date().toISOString() }));
+}
+
+async function newSession(env) {
+  const secret = await sessionSecret(env);
+  if (!secret) return null;
+  const exp = Math.floor(Date.now() / 1000) + SESSION_MAX;
+  return `v1.${exp}.${await sign(secret, 'v1.' + exp)}`;
+}
+
+async function authed(req, env) {
+  const c = cookies(req)['omda_admin'];
+  if (!c) return false;
+  const secret = await sessionSecret(env);
+  if (!secret) return false;
+  const parts = c.split('.');
+  if (parts.length !== 3 || parts[0] !== 'v1') return false;
+  if (Number(parts[1]) < Math.floor(Date.now() / 1000)) return false;
+  return same(parts[2], await sign(secret, 'v1.' + parts[1]));
+}
+
+const cookieFor = (v) => `omda_admin=${v}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${SESSION_MAX}`;
+
+async function getCatalog(env, request) {
+  const raw = await env.OMDA.get(CATALOG_KEY);
+  if (raw) {
+    try { return normalizeCatalog(JSON.parse(raw)); } catch (e) { /* fall through */ }
+  }
+  try {
+    const res = await env.ASSETS.fetch(new Request(new URL('/products.json', request.url).toString()));
+    if (res.ok) return normalizeCatalog(await res.json());
+  } catch (e) { /* ignore */ }
+  return normalizeCatalog({ shop: {}, categories: [], products: [] });
+}
+
+function cleanBrand(b) {
+  const out = {
+    id: b.id || newId(),
+    name: String(b.name || '').trim().slice(0, 60),
+  };
+  if (b.desc) out.desc = String(b.desc).slice(0, 300);
+  if (b.logo) out.logo = String(b.logo).slice(0, 300);
+  return out;
+}
+
+function normalizeCatalog(cat) {
+  cat = cat && typeof cat === 'object' ? cat : {};
+  if (!Array.isArray(cat.products)) cat.products = [];
+  if (!Array.isArray(cat.categories)) cat.categories = [];
+  if (!cat.catImages || typeof cat.catImages !== 'object') cat.catImages = {};
+  if (!Array.isArray(cat.brands)) cat.brands = [];
+  const byId = new Map(cat.brands.map((b) => [b.id, b]));
+  const byName = new Map(cat.brands.map((b) => [b.name, b]));
+  for (const p of cat.products) {
+    let b = p.brandId ? byId.get(p.brandId) : null;
+    if (!b) {
+      const name = String(p.company || '').trim();
+      if (!name) continue;
+      b = byName.get(name) || null;
+      if (!b) {
+        b = { id: 'b' + (cat.brands.length + 1) + Math.random().toString(36).slice(2, 5), name };
+        cat.brands.push(b);
+        byId.set(b.id, b);
+        byName.set(b.name, b);
+      }
+      p.brandId = b.id;
+    }
+    if (b && p.company !== b.name) p.company = b.name;
+  }
+  return cat;
+}
+
+async function putCatalog(env, cat) {
+  cat.updated = new Date().toISOString();
+  await env.OMDA.put(CATALOG_KEY, JSON.stringify(cat));
+}
+
+const b64ToBytes = (b64) => {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+};
+
+const newId = () => 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+
+async function bumpRate(env, ip) {
+  const key = 'rl:' + ip;
+  const n = Number((await env.OMDA.get(key)) || 0) + 1;
+  await env.OMDA.put(key, String(n), { expirationTtl: 900 });
+  return n;
+}
+
+function cleanProduct(p) {
+  const out = {
+    id: p.id || newId(),
+    name: String(p.name || '').trim().slice(0, 120),
+    company: String(p.company || '').trim().slice(0, 60),
+    size: String(p.size || '').trim().slice(0, 60),
+    category: String(p.category || '').trim().slice(0, 60),
+    unit: String(p.unit || 'قطعة').trim().slice(0, 20) || 'قطعة',
+  };
+  if (p.price === null || p.price === '' || typeof p.price === 'undefined') out.price = null;
+  else {
+    const n = Number(p.price);
+    out.price = isFinite(n) && n >= 0 ? Math.round(n * 100) / 100 : null;
+  }
+  if (typeof p.stock === 'number' && isFinite(p.stock)) out.stock = Math.max(0, Math.floor(p.stock));
+  if (p.brandId) out.brandId = String(p.brandId).slice(0, 40);
+  if (p.sub) out.sub = String(p.sub).slice(0, 60);
+  if (typeof p.buy === 'number' && isFinite(p.buy)) out.buy = Math.round(p.buy * 100) / 100;
+  if (p.priceSuggested) out.priceSuggested = true;
+  if (p.image) out.image = String(p.image).slice(0, 300);
+  if (p.note) out.note = String(p.note).slice(0, 200);
+  if (Array.isArray(p.units)) {
+    const us = [];
+    for (const u of p.units.slice(0, 12)) {
+      const lab = String((u && u.u) || '').trim().slice(0, 20);
+      const pr = Number(u && u.p);
+      if (lab && isFinite(pr) && pr >= 0) us.push({ u: lab, p: Math.round(pr * 100) / 100 });
+    }
+    if (us.length) out.units = us;
+  }
+  return out;
+}
+
+async function getDelivery(env) {
+  const raw = await env.OMDA.get(DELIVERY_KEY);
+  let d = null;
+  try { d = raw ? JSON.parse(raw) : null; } catch (e) { d = null; }
+  d = d || {};
+  return {
+    enabled: !!d.enabled,
+    fee: Math.max(0, Math.round((Number(d.fee) || 0) * 100) / 100),
+    min: Math.max(0, Math.round((Number(d.min) || 0) * 100) / 100),
+    note: String(d.note || '').slice(0, 120),
+  };
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    const path = url.pathname;
+    const method = request.method;
+
+    try {
+      if (path.startsWith('/video/') && method === 'GET') {
+        const vid = path.slice(7).replace(/[^a-z0-9]/gi, '');
+        const buf = vid ? await env.OMDA.get('advideo:' + vid, { type: 'arrayBuffer' }) : null;
+        if (!buf) return new Response('not found', { status: 404 });
+        return new Response(buf, { headers: {
+          'content-type': 'video/mp4',
+          'content-length': String(buf.byteLength),
+          'cache-control': 'public, max-age=86400',
+          'accept-ranges': 'none',
+        } });
+      }
+
+      if (path === '/api/products' && method === 'GET') {
+        const cat = await getCatalog(env, request);
+        return json(cat, 200, { 'cache-control': 'public, max-age=10' });
+      }
+
+      if (path === '/api/announcement' && method === 'GET') {
+        const raw = await env.OMDA.get(ANN_KEY);
+        let a = null;
+        try { a = raw ? JSON.parse(raw) : null; } catch (e) { a = null; }
+        return json(a || { active: false }, 200, { 'cache-control': 'public, max-age=10' });
+      }
+
+      if (path === '/api/delivery' && method === 'GET') {
+        return json(await getDelivery(env), 200, { 'cache-control': 'public, max-age=10' });
+      }
+
+      if (path === '/api/order' && method === 'POST') {
+        const body = await request.json().catch(() => ({}));
+        const raw = Array.isArray(body.items) ? body.items.slice(0, 60) : [];
+        if (!raw.length) return json({ ok: false, error: 'السلة فاضية' }, 400);
+        const ip = request.headers.get('cf-connecting-ip') || 'unknown';
+        if ((await bumpRate(env, 'o:' + ip)) > 40) return json({ ok: false, error: 'محاولات كتير، جرّب بعد شوية' }, 429);
+
+        const cat = await getCatalog(env, request);
+        const list = Array.isArray(cat.products) ? cat.products : [];
+        const byId = new Map(list.map((p) => [String(p.id), p]));
+        const lines = [];
+        let total = 0;
+        let hasUnpriced = false;
+        for (const it of raw) {
+          const p = byId.get(String((it && it.id) || ''));
+          const qty = Math.floor(Number(it && it.qty));
+          if (!p || !(qty > 0)) continue;
+          const q = Math.max(1, Math.min(999, qty));
+          const ulab = String((it && it.u) || '').trim().slice(0, 20);
+          let uobj = null;
+          if (ulab && Array.isArray(p.units)) uobj = p.units.find((x) => x && x.u === ulab) || null;
+          const price = uobj
+            ? (typeof uobj.p === 'number' && isFinite(uobj.p) ? uobj.p : null)
+            : (typeof p.price === 'number' && isFinite(p.price) ? p.price : null);
+          if (price === null) hasUnpriced = true;
+          else total += price * q;
+          lines.push({
+            id: p.id,
+            name: p.name,
+            unit: uobj ? uobj.u : (p.unit || 'قطعة'),
+            unitPrice: !!uobj,
+            price,
+            qty: q,
+            line: price === null ? null : round2(price * q),
+          });
+        }
+        if (!lines.length) return json({ ok: false, error: 'الأصناف مش موجودة في المتجر' }, 400);
+        total = round2(total);
+        const deliv = await getDelivery(env);
+        const subtotal = total;
+        let delivFee = 0;
+        if (deliv.enabled) {
+          if (deliv.min > 0 && subtotal < deliv.min) {
+            return json({ ok: false, error: 'أقل قيمة للطلب ' + deliv.min + ' جنيه — زوّد أصناف أو اختار استلام من المحل' }, 400);
+          }
+          delivFee = deliv.fee;
+          total = round2(subtotal + delivFee);
+        }
+
+        const seq = Number((await env.OMDA.get(COUNTER_KEY)) || 0) + 1;
+        const no = 'OM-' + cairoStamp(Date.now()) + '-' + String(seq).padStart(4, '0');
+        const order = {
+          no,
+          ts: new Date().toISOString(),
+          status: STATUSES[0],
+          items: lines,
+          total,
+          subtotal,
+          delivery: deliv.enabled ? { fee: delivFee, min: deliv.min, note: deliv.note } : null,
+          hasUnpriced,
+          customer: {
+            name: String((body && body.name) || '').trim().slice(0, 60),
+            notes: String((body && body.notes) || '').trim().slice(0, 300),
+          },
+        };
+
+        const log = await readJson(env, STOCKLOG_KEY, []);
+        let stockChanged = false;
+        for (const l of lines) {
+          const p = byId.get(String(l.id));
+          if (p && typeof p.stock === 'number' && isFinite(p.stock)) {
+            const before = p.stock;
+            p.stock = Math.max(0, before - l.qty);
+            if (p.stock !== before) {
+              stockChanged = true;
+              log.unshift({ ts: order.ts, id: p.id, name: p.name, delta: p.stock - before, reason: 'order', no });
+            }
+          }
+        }
+
+        await env.OMDA.put(COUNTER_KEY, String(seq));
+        await env.OMDA.put('order:' + no, JSON.stringify(order));
+        const idx = await readJson(env, ORDERS_KEY, []);
+        idx.unshift(no);
+        await env.OMDA.put(ORDERS_KEY, JSON.stringify(idx.slice(0, 500)));
+        if (stockChanged) {
+          await putCatalog(env, cat);
+          await env.OMDA.put(STOCKLOG_KEY, JSON.stringify(log.slice(0, 300)));
+        }
+        return json({ ok: true, no, total, hasUnpriced });
+      }
+
+      if (path === '/api/session' && method === 'GET') {
+        const rec = await codeRecord(env);
+        return json({ ok: await authed(request, env), needsSetup: !rec });
+      }
+
+      if (path === '/api/setup' && method === 'POST') {
+        if (await codeRecord(env)) return json({ ok: false, error: 'الكود متحدد بالفعل' }, 409);
+        const body = await request.json().catch(() => ({}));
+        const code = String(body.code || '');
+        if (code.length < 6) return json({ ok: false, error: 'الكود لازم 6 خانات على الأقل' }, 400);
+        if (code.length > 64) return json({ ok: false, error: 'الكود طويل أوي' }, 400);
+        const ip = request.headers.get('cf-connecting-ip') || 'unknown';
+        if ((await bumpRate(env, 's:' + ip)) > 10) return json({ ok: false, error: 'محاولات كتير، استنى ربع ساعة' }, 429);
+        try {
+          await saveCode(env, code);
+        } catch (e) {
+          return json({ ok: false, error: 'حصلت مشكلة في حفظ الكود، جرّب تاني' }, 500);
+        }
+        const sess = await newSession(env);
+        return json({ ok: true }, 200, { 'set-cookie': cookieFor(sess) });
+      }
+
+      if (path === '/api/login' && method === 'POST') {
+        const body = await request.json().catch(() => ({}));
+        const code = String(body.code || '').trim();
+        if (!code) return json({ ok: false, error: 'اكتب الكود' }, 400);
+        if (!(await codeRecord(env))) return json({ ok: false, needsSetup: true, error: 'لسه مفيش كود متحدد' }, 409);
+        const ip = request.headers.get('cf-connecting-ip') || 'unknown';
+        if ((await bumpRate(env, 'l:' + ip)) > 5) return json({ ok: false, error: 'محاولات كتير، استنى ربع ساعة' }, 429);
+        if (!(await verifyCode(env, code))) return json({ ok: false, error: 'الكود غلط' }, 401);
+        return json({ ok: true }, 200, { 'set-cookie': cookieFor(await newSession(env)) });
+      }
+
+      if (path === '/api/logout' && method === 'POST') {
+        return json({ ok: true }, 200, { 'set-cookie': 'omda_admin=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0' });
+      }
+
+      if (path.startsWith('/api/admin/')) {
+        if (!(await authed(request, env))) return json({ ok: false, error: 'مش مسجل دخول' }, 401);
+
+        if (path === '/api/admin/product-images' && method === 'POST') {
+          const body = await request.json().catch(() => ({}));
+          const cat = await getCatalog(env, request);
+          const byId = new Map(cat.products.map((p) => [p.id, p]));
+          let set = 0, cleared = 0;
+          for (const it of (Array.isArray(body.set) ? body.set : []).slice(0, 40)) {
+            const p = byId.get(String((it && it.id) || ''));
+            const pic = it && it.data;
+            if (!p || typeof pic !== 'string' || !pic.startsWith('data:image/')) continue;
+            const b64 = pic.slice(pic.indexOf(',') + 1);
+            if (!b64 || b64.length > 400000) continue;
+            const iid = 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+            await env.OMDA.put('img:' + iid, b64);
+            p.image = '/img/' + iid;
+            set++;
+          }
+          for (const id of (Array.isArray(body.clear) ? body.clear : []).slice(0, 400)) {
+            const p = byId.get(String(id));
+            if (p && p.image) { delete p.image; cleared++; }
+          }
+          await putCatalog(env, cat);
+          return json({ ok: true, set: set, cleared: cleared });
+        }
+
+        if (path === '/api/admin/product' && method === 'POST') {
+          const body = await request.json().catch(() => ({}));
+          const cat = await getCatalog(env, request);
+          cat.products = Array.isArray(cat.products) ? cat.products : [];
+          cat.categories = Array.isArray(cat.categories) ? cat.categories : [];
+
+          let prod = cleanProduct(body.product || {});
+          if (!prod.name) return json({ ok: false, error: 'اسم المنتج مطلوب' }, 400);
+          if (prod.brandId) {
+            const brand = (cat.brands || []).find((b) => b.id === prod.brandId);
+            if (!brand) return json({ ok: false, error: 'الماركة مش موجودة، اختار من القائمة' }, 400);
+            prod.company = brand.name;
+          } else if (prod.company) {
+            let brand = (cat.brands || []).find((b) => b.name === prod.company);
+            if (!brand) {
+              brand = { id: 'b' + ((cat.brands || []).length + 1) + Math.random().toString(36).slice(2, 5), name: prod.company };
+              cat.brands.push(brand);
+            }
+            prod.brandId = brand.id;
+          }
+          if (!prod.category) prod.category = cat.categories[0] || 'منتجات';
+          if (!cat.categories.includes(prod.category)) cat.categories.push(prod.category);
+
+          const img = body.image;
+          if (typeof img === 'string' && img.startsWith('data:image/')) {
+            const b64 = img.slice(img.indexOf(',') + 1);
+            if (b64.length > 400000) return json({ ok: false, error: 'الصورة كبيرة، جرّب صورة تانية' }, 400);
+            const iid = 'i' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+            await env.OMDA.put('img:' + iid, b64);
+            prod.image = '/img/' + iid;
+          }
+
+          const at = cat.products.findIndex((p) => p.id === prod.id);
+          const old = at >= 0 ? cat.products[at] : null;
+          if (old) {
+            if (!prod.image && old.image) prod.image = old.image;
+            if (!prod.note && old.note) prod.note = old.note;
+            if (typeof prod.stock === 'undefined' && typeof old.stock === 'number') prod.stock = old.stock;
+          }
+          if (at >= 0) cat.products[at] = prod; else cat.products.push(prod);
+          if (old && old.image && old.image !== prod.image && old.image.startsWith('/img/')) {
+            try { await env.OMDA.delete('img:' + old.image.slice(5)); } catch (e) {}
+          }
+          await putCatalog(env, cat);
+          return json({ ok: true, product: prod });
+        }
+
+        if (path === '/api/admin/product' && method === 'DELETE') {
+          const id = url.searchParams.get('id');
+          if (!id) return json({ ok: false, error: 'مفيش id' }, 400);
+          const cat = await getCatalog(env, request);
+          const at = cat.products.findIndex((p) => p.id === id);
+          if (at < 0) return json({ ok: false, error: 'المنتج مش موجود' }, 404);
+          const [gone] = cat.products.splice(at, 1);
+          if (gone.image && gone.image.startsWith('/img/')) {
+            try { await env.OMDA.delete('img:' + gone.image.slice(5)); } catch (e) {}
+          }
+          await putCatalog(env, cat);
+          return json({ ok: true });
+        }
+
+        if (path === '/api/admin/import' && method === 'POST') {
+          const body = await request.json().catch(() => ({}));
+          const rows = Array.isArray(body.rows) ? body.rows : [];
+          if (!rows.length) return json({ ok: false, error: 'مفيش صفوف' }, 400);
+          if (rows.length > 200) return json({ ok: false, error: 'أقصى عدد في الدفعة 200 صف' }, 400);
+          const cat = await getCatalog(env, request);
+          cat.products = Array.isArray(cat.products) ? cat.products : [];
+          cat.categories = Array.isArray(cat.categories) ? cat.categories : [];
+          cat.brands = Array.isArray(cat.brands) ? cat.brands : [];
+          const byName = new Map();
+          for (const p of cat.products) byName.set(String(p.name || '').trim(), p);
+          const brandByName = new Map(cat.brands.map((b) => [b.name, b]));
+          const newCats = [], newBrands = [];
+          const problems = [];
+          let added = 0, updated = 0, suggested = 0;
+          const dry = !!body.dryRun;
+          for (let i = 0; i < rows.length; i++) {
+            const r = rows[i] || {};
+            const name = String(r.name || '').trim().slice(0, 120);
+            if (!name) { problems.push({ row: i + 1, error: 'اسم المنتج فاضي' }); continue; }
+            const category = String(r.category || '').trim().slice(0, 60) || 'منتجات';
+            const brandName = String(r.brand || '').trim().slice(0, 60);
+            let buy = null;
+            if (r.buy !== '' && typeof r.buy !== 'undefined' && r.buy !== null) {
+              const b = Number(String(r.buy).replace(/[^0-9.]/g, ''));
+              if (isFinite(b) && b > 0) buy = Math.round(b * 100) / 100;
+            }
+            let price = null;
+            if (r.price !== '' && typeof r.price !== 'undefined' && r.price !== null) {
+              const v = Number(String(r.price).replace(/[^0-9.]/g, ''));
+              if (isFinite(v) && v > 0) price = Math.round(v * 100) / 100;
+            }
+            let derived = false;
+            if (price === null && buy !== null) { price = Math.round(buy * 1.13 * 100) / 100; derived = true; suggested++; }
+            let stock;
+            if (r.stock !== '' && typeof r.stock !== 'undefined' && r.stock !== null) {
+              const st = Number(String(r.stock).replace(/[^0-9.-]/g, ''));
+              if (isFinite(st)) stock = Math.max(0, Math.floor(st));
+            }
+            const imgUrl = (r.image && /^https?:\/\//i.test(String(r.image).trim())) ? String(r.image).trim().slice(0, 300) : '';
+            let brand = brandName ? brandByName.get(brandName) : null;
+            if (brandName && !brand) {
+              brand = { id: 'b' + (cat.brands.length + 1) + Math.random().toString(36).slice(2, 5), name: brandName };
+              if (!dry) { cat.brands.push(brand); brandByName.set(brandName, brand); }
+              if (!newBrands.includes(brandName)) newBrands.push(brandName);
+            }
+            if (category && !cat.categories.includes(category)) {
+              if (!dry) cat.categories.push(category);
+              if (!newCats.includes(category)) newCats.push(category);
+            }
+            const exist = byName.get(name);
+            if (exist) {
+              exist.category = category;
+              if (brand) { exist.brandId = brand.id; exist.company = brand.name; }
+              if (r.size) exist.size = String(r.size).trim().slice(0, 60);
+              if (r.unit) exist.unit = String(r.unit).trim().slice(0, 20) || exist.unit;
+              if (imgUrl) exist.image = imgUrl;
+              if (buy !== null) exist.buy = buy;
+              if (price !== null) { exist.price = price; exist.priceSuggested = derived; }
+              if (typeof stock === 'number') exist.stock = stock;
+              updated++;
+            } else {
+              const prod = cleanProduct({ name, category, brandId: brand ? brand.id : undefined, company: brand ? brand.name : brandName, size: r.size, unit: r.unit, price, stock, buy, image: imgUrl });
+              if (derived) prod.priceSuggested = true;
+              if (!dry) { cat.products.push(prod); byName.set(name, prod); }
+              added++;
+            }
+          }
+          if (!dry) await putCatalog(env, cat);
+          return json({ ok: true, dryRun: dry, added, updated, suggested, newCategories: newCats, newBrands, problems, total: cat.products.length });
+        }
+
+        if (path === '/api/admin/price-approve' && method === 'POST') {
+          const body = await request.json().catch(() => ({}));
+          const cat = await getCatalog(env, request);
+          cat.products = Array.isArray(cat.products) ? cat.products : [];
+          let n = 0;
+          if (body.all) {
+            for (const p of cat.products) if (p.priceSuggested) { delete p.priceSuggested; n++; }
+          } else {
+            const id = String(body.id || '');
+            const p = cat.products.find((x) => x.id === id);
+            if (!p) return json({ ok: false, error: 'المنتج مش موجود' }, 404);
+            if (p.priceSuggested) { delete p.priceSuggested; n = 1; }
+          }
+          await putCatalog(env, cat);
+          return json({ ok: true, approved: n, total: cat.products.length });
+        }
+
+        if (path === '/api/admin/category' && method === 'POST') {
+          const body = await request.json().catch(() => ({}));
+          const name = String(body.name || '').trim().slice(0, 60);
+          if (!name) return json({ ok: false, error: 'اسم القسم مطلوب' }, 400);
+          const cat = await getCatalog(env, request);
+          cat.categories = Array.isArray(cat.categories) ? cat.categories : [];
+          cat.catImages = cat.catImages && typeof cat.catImages === 'object' ? cat.catImages : {};
+          const at = cat.categories.indexOf(name);
+          if (body.remove) {
+            if ((cat.products || []).some((p) => p.category === name))
+              return json({ ok: false, error: 'فيه منتجات في القسم ده، انقلها الأول' }, 400);
+            cat.categories = cat.categories.filter((c) => c !== name);
+            const old = cat.catImages[name];
+            if (old && String(old).startsWith('/img/')) {
+              try { await env.OMDA.delete('img:' + String(old).slice(5)); } catch (e) {}
+            }
+            delete cat.catImages[name];
+          } else if (body.dir) {
+            if (at < 0) return json({ ok: false, error: 'القسم مش موجود' }, 404);
+            const j = body.dir === 'up' ? at - 1 : at + 1;
+            if (j >= 0 && j < cat.categories.length) {
+              const tmp = cat.categories[j];
+              cat.categories[j] = cat.categories[at];
+              cat.categories[at] = tmp;
+            }
+          } else {
+            if (at < 0) cat.categories.push(name);
+            const pic = body.image;
+            if (typeof pic === 'string' && pic.startsWith('data:image/')) {
+              const b64 = pic.slice(pic.indexOf(',') + 1);
+              if (b64.length > 400000) return json({ ok: false, error: 'الصورة كبيرة، جرّب صورة تانية' }, 400);
+              const iid = 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+              await env.OMDA.put('img:' + iid, b64);
+              const prev = cat.catImages[name];
+              cat.catImages[name] = '/img/' + iid;
+              if (prev && String(prev).startsWith('/img/')) {
+                try { await env.OMDA.delete('img:' + String(prev).slice(5)); } catch (e) {}
+              }
+            } else if (body.clearImage) {
+              const prev = cat.catImages[name];
+              if (prev && String(prev).startsWith('/img/')) {
+                try { await env.OMDA.delete('img:' + String(prev).slice(5)); } catch (e) {}
+              }
+              delete cat.catImages[name];
+            }
+          }
+          await putCatalog(env, cat);
+          return json({ ok: true, categories: cat.categories, catImages: cat.catImages });
+        }
+
+        if (path === '/api/admin/cats' && method === 'POST') {
+          const body = await request.json().catch(() => ({}));
+          const cat = await getCatalog(env, request);
+          cat.catImages = cat.catImages && typeof cat.catImages === 'object' ? cat.catImages : {};
+          if (Array.isArray(body.images)) {
+            for (const it of body.images) {
+              const nm = String((it && it.name) || '').trim().slice(0, 60);
+              const pic = it && it.data;
+              if (!nm || typeof pic !== 'string' || !pic.startsWith('data:image/')) continue;
+              const b64 = pic.slice(pic.indexOf(',') + 1);
+              if (b64.length > 400000) continue;
+              const iid = 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+              await env.OMDA.put('img:' + iid, b64);
+              cat.catImages[nm] = '/img/' + iid;
+            }
+          }
+          if (Array.isArray(body.tree)) cat.catsTree = body.tree;
+          if (body.map && typeof body.map === 'object') cat.catMap = body.map;
+          await putCatalog(env, cat);
+          return json({ ok: true, groups: (cat.catsTree || []).length, subs: (cat.catsTree || []).reduce((n, g) => n + ((g && g.subs) || []).length, 0), images: Object.keys(cat.catImages).length });
+        }
+
+        if (path === '/api/admin/brand' && method === 'POST') {
+          const body = await request.json().catch(() => ({}));
+          const cat = await getCatalog(env, request);
+          cat.brands = Array.isArray(cat.brands) ? cat.brands : [];
+          const brand = cleanBrand(body.brand || {});
+          if (!brand.name) return json({ ok: false, error: 'اسم الشركة مطلوب' }, 400);
+          const logo = body.logo;
+          if (typeof logo === 'string' && logo.startsWith('data:image/')) {
+            const b64 = logo.slice(logo.indexOf(',') + 1);
+            if (b64.length > 400000) return json({ ok: false, error: 'اللوجو كبير، جرّب صورة تانية' }, 400);
+            const iid = 'l' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+            await env.OMDA.put('img:' + iid, b64);
+            brand.logo = '/img/' + iid;
+          }
+          const at = cat.brands.findIndex((b) => b.id === brand.id);
+          const old = at >= 0 ? cat.brands[at] : null;
+          if (old) {
+            if (!brand.logo && old.logo) brand.logo = old.logo;
+            if (!brand.desc && old.desc) brand.desc = old.desc;
+            if (old.name !== brand.name) {
+              for (const p of cat.products) if (p.brandId === brand.id) p.company = brand.name;
+            }
+            if (old.logo && old.logo !== brand.logo && old.logo.startsWith('/img/')) {
+              try { await env.OMDA.delete('img:' + old.logo.slice(5)); } catch (e) {}
+            }
+            cat.brands[at] = brand;
+          } else {
+            cat.brands.push(brand);
+          }
+          await putCatalog(env, cat);
+          return json({ ok: true, brand });
+        }
+
+        if (path === '/api/admin/brand' && method === 'DELETE') {
+          const id = url.searchParams.get('id');
+          if (!id) return json({ ok: false, error: 'مفيش id' }, 400);
+          const cat = await getCatalog(env, request);
+          const at = (cat.brands || []).findIndex((b) => b.id === id);
+          if (at < 0) return json({ ok: false, error: 'الشركة مش موجودة' }, 404);
+          const used = (cat.products || []).filter((p) => p.brandId === id).length;
+          if (used) return json({ ok: false, error: 'الشركة مربوطة بـ' + used + ' صنف، غيّرهم الأول' }, 400);
+          const [gone] = cat.brands.splice(at, 1);
+          if (gone.logo && gone.logo.startsWith('/img/')) {
+            try { await env.OMDA.delete('img:' + gone.logo.slice(5)); } catch (e) {}
+          }
+          await putCatalog(env, cat);
+          return json({ ok: true });
+        }
+
+        if (path === '/api/admin/ad-video' && method === 'POST') {
+          const MAXV = 8 * 1024 * 1024;
+          const len = Number(request.headers.get('content-length') || 0);
+          const ct = String(request.headers.get('content-type') || '').toLowerCase();
+          if (!/^video\/mp4/.test(ct)) return json({ ok: false, error: 'الفيديو لازم يكون MP4 بس' }, 415);
+          if (len && len > MAXV) return json({ ok: false, error: 'الفيديو أكبر من 8 ميجا (' + (len / 1048576).toFixed(1) + ' ميجا). صغّره وجرّب تاني' }, 413);
+          const buf = await request.arrayBuffer();
+          if (!buf || !buf.byteLength) return json({ ok: false, error: 'الملف فاضي' }, 400);
+          if (buf.byteLength > MAXV) return json({ ok: false, error: 'الفيديو أكبر من 8 ميجا (' + (buf.byteLength / 1048576).toFixed(1) + ' ميجا). صغّره وجرّب تاني' }, 413);
+          const id = 'v' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+          await env.OMDA.put('advideo:' + id, buf);
+          return json({ ok: true, video: id, bytes: buf.byteLength });
+        }
+
+        if (path === '/api/admin/announcement' && method === 'POST') {
+          const body = await request.json().catch(() => ({}));
+          const a = {
+            text: String(body.text || '').trim().slice(0, 200),
+            link: String(body.link || '').trim().slice(0, 300),
+            active: !!body.active,
+            until: body.until ? String(body.until).slice(0, 30) : '',
+            video: String(body.video || '').replace(/[^a-z0-9]/gi, '').slice(0, 40),
+            poster: String(body.poster || '').trim().slice(0, 300),
+          };
+          if (a.video) {
+            const probe = await env.OMDA.get('advideo:' + a.video, { type: 'arrayBuffer' });
+            if (!probe) return json({ ok: false, error: 'الفيديو مش موجود، ارفعه تاني' }, 400);
+          }
+          if (!a.text) return json({ ok: false, error: 'اكتب نص الإعلان' }, 400);
+          if (a.link && !/^https?:\/\//i.test(a.link) && !/^wa\.me\//i.test(a.link))
+            return json({ ok: false, error: 'اللينك لازم يبدأ بـ https://' }, 400);
+          if (a.link && /^wa\.me\//i.test(a.link)) a.link = 'https://' + a.link;
+          const prevRaw = await env.OMDA.get(ANN_KEY);
+          let prev = null;
+          try { prev = prevRaw ? JSON.parse(prevRaw) : null; } catch (e) {}
+          await env.OMDA.put(ANN_KEY, JSON.stringify(a));
+          if (prev && prev.video && prev.video !== a.video) {
+            try { await env.OMDA.delete('advideo:' + prev.video); } catch (e) {}
+          }
+          return json({ ok: true, announcement: a });
+        }
+
+        if (path === '/api/admin/delivery' && method === 'POST') {
+          const body = await request.json().catch(() => ({}));
+          const d = {
+            enabled: !!body.enabled,
+            fee: Math.max(0, Math.round((Number(body.fee) || 0) * 100) / 100),
+            min: Math.max(0, Math.round((Number(body.min) || 0) * 100) / 100),
+            note: String(body.note || '').trim().slice(0, 120),
+          };
+          await env.OMDA.put(DELIVERY_KEY, JSON.stringify(d));
+          return json({ ok: true, delivery: d });
+        }
+
+        if (path === '/api/admin/orders' && method === 'GET') {
+          const idx = await readJson(env, ORDERS_KEY, []);
+          const lim = Math.max(1, Math.min(100, Number(url.searchParams.get('limit')) || 50));
+          const out = [];
+          for (const no of idx.slice(0, lim)) {
+            const o = await readJson(env, 'order:' + no, null);
+            if (o) out.push(o);
+          }
+          const counts = {};
+          for (const st of STATUSES) counts[st] = 0;
+          const scan = idx.length <= 200 ? idx : idx.slice(0, 200);
+          const all = scan === idx ? out : await (async () => {
+            const a = [];
+            for (const no of scan) {
+              const o = await readJson(env, 'order:' + no, null);
+              if (o) a.push(o);
+            }
+            return a;
+          })();
+          for (const o of all) if (counts[o.status] !== undefined) counts[o.status]++;
+          return json({ ok: true, orders: out, total: idx.length, counts, statuses: STATUSES });
+        }
+
+        if (path === '/api/admin/order' && method === 'POST') {
+          const body = await request.json().catch(() => ({}));
+          const no = String(body.no || '').trim();
+          const status = String(body.status || '').trim();
+          if (!no) return json({ ok: false, error: 'رقم الطلب ناقص' }, 400);
+          if (STATUSES.indexOf(status) < 0) return json({ ok: false, error: 'حالة غير معروفة' }, 400);
+          const order = await readJson(env, 'order:' + no, null);
+          if (!order) return json({ ok: false, error: 'الطلب مش موجود' }, 404);
+          if (order.status === status) return json({ ok: true, order });
+
+          const wasCancelled = order.status === 'ملغي';
+          const nowCancelled = status === 'ملغي';
+          if (wasCancelled !== nowCancelled) {
+            const cat = await getCatalog(env, request);
+            const list = Array.isArray(cat.products) ? cat.products : [];
+            const log = await readJson(env, STOCKLOG_KEY, []);
+            const sign = nowCancelled ? 1 : -1;
+            let changed = false;
+            for (const l of order.items || []) {
+              const p = list.find((x) => String(x.id) === String(l.id));
+              if (p && typeof p.stock === 'number' && isFinite(p.stock)) {
+                const before = p.stock;
+                p.stock = Math.max(0, before + sign * l.qty);
+                if (p.stock !== before) {
+                  changed = true;
+                  log.unshift({
+                    ts: new Date().toISOString(), id: p.id, name: p.name,
+                    delta: p.stock - before, reason: nowCancelled ? 'cancel' : 'uncancel', no,
+                  });
+                }
+              }
+            }
+            if (changed) {
+              await putCatalog(env, cat);
+              await env.OMDA.put(STOCKLOG_KEY, JSON.stringify(log.slice(0, 300)));
+            }
+          }
+          order.status = status;
+          order.updated = new Date().toISOString();
+          await env.OMDA.put('order:' + no, JSON.stringify(order));
+          return json({ ok: true, order });
+        }
+
+        if (path === '/api/admin/announcement' && method === 'DELETE') {
+          await env.OMDA.delete(ANN_KEY);
+          return json({ ok: true, announcement: { active: false } });
+        }
+
+        if (path === '/api/admin/code' && method === 'POST') {
+          const body = await request.json().catch(() => ({}));
+          const oldCode = String(body.old || '');
+          const code = String(body.code || '');
+          const ip = request.headers.get('cf-connecting-ip') || 'unknown';
+          if ((await bumpRate(env, 'c:' + ip)) > 10) return json({ ok: false, error: 'محاولات كتير، استنى ربع ساعة' }, 429);
+          if (!(await verifyCode(env, oldCode))) return json({ ok: false, error: 'الكود القديم غلط' }, 401);
+          if (code.length < 6) return json({ ok: false, error: 'الكود الجديد لازم 6 خانات على الأقل' }, 400);
+          if (code.length > 64) return json({ ok: false, error: 'الكود طويل أوي' }, 400);
+          await saveCode(env, code);
+          return json({ ok: true }, 200, { 'set-cookie': cookieFor(await newSession(env)) });
+        }
+
+        return json({ ok: false, error: 'مش معروف' }, 404);
+      }
+
+      if (path.startsWith('/img/') && method === 'GET') {
+        const id = path.slice(5);
+        const b64 = await env.OMDA.get('img:' + id);
+        if (!b64) return new Response('not found', { status: 404 });
+        return new Response(b64ToBytes(b64), {
+          headers: { 'content-type': 'image/webp', 'cache-control': 'public, max-age=31536000, immutable' },
+        });
+      }
+    } catch (e) {
+      return json({ ok: false, error: 'خطأ في السيرفر: ' + (e && e.message ? e.message : e) }, 500);
+    }
+
+    return env.ASSETS.fetch(request);
+  },
+};
