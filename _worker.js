@@ -8,12 +8,35 @@
 // DELETE /api/admin/product?id=
 // POST /api/admin/category      {name} | {name, remove:true}
 // POST /api/admin/announcement  {text, link, active, until}
+// DELETE /api/admin/announcement
+// POST /api/order               {items:[{id,qty}], name, notes} -> {no, total}
+// GET  /api/admin/orders        list
+// POST /api/admin/order         {no, status}
 // GET  /img/<id>                stored image
 // everything else -> static assets
 
 const SESSION_MAX = 30 * 24 * 3600;
 const CATALOG_KEY = 'catalog';
 const ANN_KEY = 'announcement';
+const ORDERS_KEY = 'orders:index';
+const COUNTER_KEY = 'counter:order';
+const STOCKLOG_KEY = 'stocklog';
+const STATUSES = ['جديد', 'مؤكد', 'جاهز للاستلام', 'تم التسليم', 'ملغي'];
+
+async function readJson(env, key, fallback) {
+  const raw = await env.OMDA.get(key);
+  if (!raw) return fallback;
+  try { return JSON.parse(raw); } catch (e) { return fallback; }
+}
+
+const round2 = (n) => Math.round(n * 100) / 100;
+
+function cairoStamp(ts) {
+  const p = new Intl.DateTimeFormat('en-GB', { timeZone: 'Africa/Cairo', month: '2-digit', day: '2-digit' })
+    .formatToParts(new Date(ts));
+  const get = (t) => (p.find((x) => x.type === t) || {}).value || '';
+  return get('month') + get('day');
+}
 
 const jh = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' };
 const json = (data, status = 200, extra = {}) =>
@@ -130,6 +153,80 @@ export default {
         return json(a || { active: false }, 200, { 'cache-control': 'public, max-age=10' });
       }
 
+      if (path === '/api/order' && method === 'POST') {
+        const body = await request.json().catch(() => ({}));
+        const raw = Array.isArray(body.items) ? body.items.slice(0, 60) : [];
+        if (!raw.length) return json({ ok: false, error: 'السلة فاضية' }, 400);
+        const ip = request.headers.get('cf-connecting-ip') || 'unknown';
+        if ((await bumpRate(env, 'o:' + ip)) > 40) return json({ ok: false, error: 'محاولات كتير، جرّب بعد شوية' }, 429);
+
+        const cat = await getCatalog(env, request);
+        const list = Array.isArray(cat.products) ? cat.products : [];
+        const byId = new Map(list.map((p) => [String(p.id), p]));
+        const lines = [];
+        let total = 0;
+        let hasUnpriced = false;
+        for (const it of raw) {
+          const p = byId.get(String((it && it.id) || ''));
+          const qty = Math.floor(Number(it && it.qty));
+          if (!p || !(qty > 0)) continue;
+          const q = Math.max(1, Math.min(999, qty));
+          const price = typeof p.price === 'number' && isFinite(p.price) ? p.price : null;
+          if (price === null) hasUnpriced = true;
+          else total += price * q;
+          lines.push({
+            id: p.id,
+            name: p.name,
+            unit: p.unit || 'قطعة',
+            price,
+            qty: q,
+            line: price === null ? null : round2(price * q),
+          });
+        }
+        if (!lines.length) return json({ ok: false, error: 'الأصناف مش موجودة في المتجر' }, 400);
+        total = round2(total);
+
+        const seq = Number((await env.OMDA.get(COUNTER_KEY)) || 0) + 1;
+        const no = 'OM-' + cairoStamp(Date.now()) + '-' + String(seq).padStart(4, '0');
+        const order = {
+          no,
+          ts: new Date().toISOString(),
+          status: STATUSES[0],
+          items: lines,
+          total,
+          hasUnpriced,
+          customer: {
+            name: String((body && body.name) || '').trim().slice(0, 60),
+            notes: String((body && body.notes) || '').trim().slice(0, 300),
+          },
+        };
+
+        const log = await readJson(env, STOCKLOG_KEY, []);
+        let stockChanged = false;
+        for (const l of lines) {
+          const p = byId.get(String(l.id));
+          if (p && typeof p.stock === 'number' && isFinite(p.stock)) {
+            const before = p.stock;
+            p.stock = Math.max(0, before - l.qty);
+            if (p.stock !== before) {
+              stockChanged = true;
+              log.unshift({ ts: order.ts, id: p.id, name: p.name, delta: p.stock - before, reason: 'order', no });
+            }
+          }
+        }
+
+        await env.OMDA.put(COUNTER_KEY, String(seq));
+        await env.OMDA.put('order:' + no, JSON.stringify(order));
+        const idx = await readJson(env, ORDERS_KEY, []);
+        idx.unshift(no);
+        await env.OMDA.put(ORDERS_KEY, JSON.stringify(idx.slice(0, 500)));
+        if (stockChanged) {
+          await putCatalog(env, cat);
+          await env.OMDA.put(STOCKLOG_KEY, JSON.stringify(log.slice(0, 300)));
+        }
+        return json({ ok: true, no, total, hasUnpriced });
+      }
+
       if (path === '/api/session' && method === 'GET') {
         return json({ ok: await authed(request, env) });
       }
@@ -232,6 +329,77 @@ export default {
           if (a.link && /^wa\.me\//i.test(a.link)) a.link = 'https://' + a.link;
           await env.OMDA.put(ANN_KEY, JSON.stringify(a));
           return json({ ok: true, announcement: a });
+        }
+
+        if (path === '/api/admin/orders' && method === 'GET') {
+          const idx = await readJson(env, ORDERS_KEY, []);
+          const lim = Math.max(1, Math.min(100, Number(url.searchParams.get('limit')) || 50));
+          const out = [];
+          for (const no of idx.slice(0, lim)) {
+            const o = await readJson(env, 'order:' + no, null);
+            if (o) out.push(o);
+          }
+          const counts = {};
+          for (const st of STATUSES) counts[st] = 0;
+          const scan = idx.length <= 200 ? idx : idx.slice(0, 200);
+          const all = scan === idx ? out : await (async () => {
+            const a = [];
+            for (const no of scan) {
+              const o = await readJson(env, 'order:' + no, null);
+              if (o) a.push(o);
+            }
+            return a;
+          })();
+          for (const o of all) if (counts[o.status] !== undefined) counts[o.status]++;
+          return json({ ok: true, orders: out, total: idx.length, counts, statuses: STATUSES });
+        }
+
+        if (path === '/api/admin/order' && method === 'POST') {
+          const body = await request.json().catch(() => ({}));
+          const no = String(body.no || '').trim();
+          const status = String(body.status || '').trim();
+          if (!no) return json({ ok: false, error: 'رقم الطلب ناقص' }, 400);
+          if (STATUSES.indexOf(status) < 0) return json({ ok: false, error: 'حالة غير معروفة' }, 400);
+          const order = await readJson(env, 'order:' + no, null);
+          if (!order) return json({ ok: false, error: 'الطلب مش موجود' }, 404);
+          if (order.status === status) return json({ ok: true, order });
+
+          const wasCancelled = order.status === 'ملغي';
+          const nowCancelled = status === 'ملغي';
+          if (wasCancelled !== nowCancelled) {
+            const cat = await getCatalog(env, request);
+            const list = Array.isArray(cat.products) ? cat.products : [];
+            const log = await readJson(env, STOCKLOG_KEY, []);
+            const sign = nowCancelled ? 1 : -1;
+            let changed = false;
+            for (const l of order.items || []) {
+              const p = list.find((x) => String(x.id) === String(l.id));
+              if (p && typeof p.stock === 'number' && isFinite(p.stock)) {
+                const before = p.stock;
+                p.stock = Math.max(0, before + sign * l.qty);
+                if (p.stock !== before) {
+                  changed = true;
+                  log.unshift({
+                    ts: new Date().toISOString(), id: p.id, name: p.name,
+                    delta: p.stock - before, reason: nowCancelled ? 'cancel' : 'uncancel', no,
+                  });
+                }
+              }
+            }
+            if (changed) {
+              await putCatalog(env, cat);
+              await env.OMDA.put(STOCKLOG_KEY, JSON.stringify(log.slice(0, 300)));
+            }
+          }
+          order.status = status;
+          order.updated = new Date().toISOString();
+          await env.OMDA.put('order:' + no, JSON.stringify(order));
+          return json({ ok: true, order });
+        }
+
+        if (path === '/api/admin/announcement' && method === 'DELETE') {
+          await env.OMDA.delete(ANN_KEY);
+          return json({ ok: true, announcement: { active: false } });
         }
 
         return json({ ok: false, error: 'مش معروف' }, 404);
