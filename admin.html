@@ -194,6 +194,14 @@ dialog{position:fixed;inset:0;margin:auto}
       <input id="annLink" type="url" placeholder="https://wa.me/201149749966">
       <label for="annUntil">ينتهي في (اختياري)</label>
       <input id="annUntil" type="date">
+      <div class="annvid-box">
+        <label for="annVideoFile">فيديو الإعلان (اختياري) — MP4 حتى 8 ميجا</label>
+        <input id="annVideoFile" type="file" accept="video/mp4">
+        <div id="annVidProg" class="annvid-prog" hidden><i></i></div>
+        <video id="annVidPrev" class="annvid-prev" controls playsinline hidden></video>
+        <button type="button" class="ghost" id="annVidDel" hidden>مسح الفيديو</button>
+        <div id="annVidMsg" class="msg"></div>
+      </div>
       <label style="display:flex;gap:8px;align-items:center;margin-top:14px">
         <input id="annActive" type="checkbox" style="width:auto">
         <span>الإعلان ظاهر على المتجر</span>
@@ -310,7 +318,7 @@ dialog{position:fixed;inset:0;margin:auto}
 <script>
 const imgSrc = (k) => (window.OMDA_IMG && window.OMDA_IMG[k]) || k;
 const $ = (id) => document.getElementById(id);
-let CAT = {products:[], categories:[]}, editing = null, pendingImage = null;
+let CAT = {products:[], categories:[]}, editing = null, pendingImage = null, ANN_VIDEO = '';
 
 /* ===== وحدات البيع ===== */
 function unitRow(lab, price) {
@@ -703,11 +711,20 @@ async function loadAnn() {
     $('annLink').value = a.link || '';
     $('annUntil').value = a.until || '';
     $('annActive').checked = !!a.active;
+    ANN_VIDEO = a.video || '';
+    showVid();
   } catch (e) {}
 }
 
+function showVid() {
+  const v = $('annVidPrev'), d = $('annVidDel');
+  if (!v) return;
+  if (ANN_VIDEO) { v.src = '/video/' + ANN_VIDEO; v.hidden = false; if (d) d.hidden = false; }
+  else { v.removeAttribute('src'); v.hidden = true; if (d) d.hidden = true; }
+}
+
 async function saveAnn() {
-  const body = { text: $('annText').value.trim(), link: $('annLink').value.trim(), until: $('annUntil').value, active: $('annActive').checked };
+  const body = { text: $('annText').value.trim(), link: $('annLink').value.trim(), until: $('annUntil').value, active: $('annActive').checked, video: ANN_VIDEO };
   if (!body.text) return msg($('annMsg'), 'اكتب نص الإعلان');
   try {
     await api('/api/admin/announcement', { method: 'POST', headers: {'content-type':'application/json'}, body: JSON.stringify(body) });
@@ -974,6 +991,46 @@ $('f_brand').addEventListener('change', () => {
 $('dlgClose').onclick = () => $('dlg').close();
 $('saveBtn').onclick = save;
 $('delBtn').onclick = del;
+
+const ANN_MAX = 8 * 1024 * 1024;
+$('annVideoFile').addEventListener('change', () => {
+  const f = $('annVideoFile').files && $('annVideoFile').files[0];
+  if (!f) return;
+  const mb = (n) => (n / 1048576).toFixed(1) + ' ميجا';
+  if (!/^video\/mp4$/.test(f.type) && !/\.mp4$/i.test(f.name)) {
+    msg($('annVidMsg'), 'الفيديو لازم يكون MP4 بس — الملف اللي اخترته ' + f.type.replace('video/', '') );
+    $('annVideoFile').value = ''; return;
+  }
+  if (f.size > ANN_MAX) {
+    msg($('annVidMsg'), 'الفيديو ' + mb(f.size) + ' — الحد الأقصى 8 ميجا. صغّره وجرّب تاني');
+    $('annVideoFile').value = ''; return;
+  }
+  msg($('annVidMsg'), 'بنرفع ' + mb(f.size) + '...', 'ok');
+  const prog = $('annVidProg');
+  prog.hidden = false; prog.firstElementChild.style.width = '0%';
+  const xhr = new XMLHttpRequest();
+  xhr.open('POST', '/api/admin/ad-video');
+  xhr.setRequestHeader('content-type', 'video/mp4');
+  xhr.upload.onprogress = (e) => { if (e.lengthComputable) prog.firstElementChild.style.width = Math.round((e.loaded / e.total) * 100) + '%'; };
+  xhr.onload = () => {
+    prog.hidden = true;
+    let r = {}; try { r = JSON.parse(xhr.responseText); } catch (e) {}
+    if (xhr.status >= 200 && xhr.status < 300 && r.video) {
+      ANN_VIDEO = r.video; showVid();
+      msg($('annVidMsg'), 'الفيديو اترفع ✓ — اضغط «حفظ الإعلان» عشان يظهر', 'ok');
+    } else {
+      msg($('annVidMsg'), r.error || 'الرفع فشل، جرّب تاني');
+    }
+    $('annVideoFile').value = '';
+  };
+  xhr.onerror = () => { prog.hidden = true; msg($('annVidMsg'), 'الرفع اتقطع — جرّب تاني'); };
+  xhr.send(f);
+});
+$('annVidDel').onclick = () => {
+  ANN_VIDEO = ''; showVid();
+  msg($('annVidMsg'), 'الفيديو اتشال من الإعلان — اضغط «حفظ الإعلان»', 'ok');
+};
+
 $('saveAnnBtn').onclick = saveAnn;
 
 let ST_THRESH = Number(localStorage.getItem('omda_thresh') || 3);

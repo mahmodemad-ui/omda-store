@@ -12,10 +12,23 @@ async function loadAnn() {
     if (!a || !a.active || !a.text) return;
     if (a.until && new Date(a.until + 'T23:59:59') < new Date()) return;
     const el = document.createElement('div');
-    el.className = 'ann'; el.id = 'ann';
-    el.innerHTML = '<b>عرض</b><div>' + esc(a.text) + (a.link ? ' <a href="' + esc(a.link) + '" target="_blank" rel="noopener">اعرف أكتر</a>' : '') + '</div>';
+    el.className = 'ann' + (a.video ? ' annvid' : ''); el.id = 'ann';
+    if (a.video) {
+      el.innerHTML = '<div class="anncap"><b>عرض</b><div>' + esc(a.text) + '</div>'
+        + '<button type="button" class="annplay" aria-label="شغّل الفيديو"><i></i></button></div>';
+      el.querySelector('.annplay').onclick = (ev) => {
+        ev.currentTarget.style.display = 'none';
+        const v = document.createElement('video');
+        v.className = 'annvideo'; v.controls = true; v.playsInline = true; v.autoplay = true; v.preload = 'auto';
+        v.src = '/video/' + a.video;
+        el.appendChild(v);
+        v.play().catch(() => {});
+      };
+    } else {
+      el.innerHTML = '<b>عرض</b><div>' + esc(a.text) + (a.link ? ' <a href="' + esc(a.link) + '" target="_blank" rel="noopener">اعرف أكتر</a>' : '') + '</div>';
+    }
     const view = $('view');
-    view.parentNode.insertBefore(el, view);
+    if (view) view.insertBefore(el, view.firstChild); else document.body.appendChild(el);
     const dot = $('bellDot'); if (dot) dot.style.display = 'block';
   } catch (e) {}
 }

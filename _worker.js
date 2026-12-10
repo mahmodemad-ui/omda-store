@@ -253,6 +253,18 @@ export default {
     const method = request.method;
 
     try {
+      if (path.startsWith('/video/') && method === 'GET') {
+        const vid = path.slice(7).replace(/[^a-z0-9]/gi, '');
+        const buf = vid ? await env.OMDA.get('advideo:' + vid, { type: 'arrayBuffer' }) : null;
+        if (!buf) return new Response('not found', { status: 404 });
+        return new Response(buf, { headers: {
+          'content-type': 'video/mp4',
+          'content-length': String(buf.byteLength),
+          'cache-control': 'public, max-age=86400',
+          'accept-ranges': 'none',
+        } });
+      }
+
       if (path === '/api/products' && method === 'GET') {
         const cat = await getCatalog(env, request);
         return json(cat, 200, { 'cache-control': 'public, max-age=10' });
@@ -696,6 +708,20 @@ export default {
           return json({ ok: true });
         }
 
+        if (path === '/api/admin/ad-video' && method === 'POST') {
+          const MAXV = 8 * 1024 * 1024;
+          const len = Number(request.headers.get('content-length') || 0);
+          const ct = String(request.headers.get('content-type') || '').toLowerCase();
+          if (!/^video\/mp4/.test(ct)) return json({ ok: false, error: 'الفيديو لازم يكون MP4 بس' }, 415);
+          if (len && len > MAXV) return json({ ok: false, error: 'الفيديو أكبر من 8 ميجا (' + (len / 1048576).toFixed(1) + ' ميجا). صغّره وجرّب تاني' }, 413);
+          const buf = await request.arrayBuffer();
+          if (!buf || !buf.byteLength) return json({ ok: false, error: 'الملف فاضي' }, 400);
+          if (buf.byteLength > MAXV) return json({ ok: false, error: 'الفيديو أكبر من 8 ميجا (' + (buf.byteLength / 1048576).toFixed(1) + ' ميجا). صغّره وجرّب تاني' }, 413);
+          const id = 'v' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+          await env.OMDA.put('advideo:' + id, buf);
+          return json({ ok: true, video: id, bytes: buf.byteLength });
+        }
+
         if (path === '/api/admin/announcement' && method === 'POST') {
           const body = await request.json().catch(() => ({}));
           const a = {
@@ -703,12 +729,24 @@ export default {
             link: String(body.link || '').trim().slice(0, 300),
             active: !!body.active,
             until: body.until ? String(body.until).slice(0, 30) : '',
+            video: String(body.video || '').replace(/[^a-z0-9]/gi, '').slice(0, 40),
+            poster: String(body.poster || '').trim().slice(0, 300),
           };
+          if (a.video) {
+            const probe = await env.OMDA.get('advideo:' + a.video, { type: 'arrayBuffer' });
+            if (!probe) return json({ ok: false, error: 'الفيديو مش موجود، ارفعه تاني' }, 400);
+          }
           if (!a.text) return json({ ok: false, error: 'اكتب نص الإعلان' }, 400);
           if (a.link && !/^https?:\/\//i.test(a.link) && !/^wa\.me\//i.test(a.link))
             return json({ ok: false, error: 'اللينك لازم يبدأ بـ https://' }, 400);
           if (a.link && /^wa\.me\//i.test(a.link)) a.link = 'https://' + a.link;
+          const prevRaw = await env.OMDA.get(ANN_KEY);
+          let prev = null;
+          try { prev = prevRaw ? JSON.parse(prevRaw) : null; } catch (e) {}
           await env.OMDA.put(ANN_KEY, JSON.stringify(a));
+          if (prev && prev.video && prev.video !== a.video) {
+            try { await env.OMDA.delete('advideo:' + prev.video); } catch (e) {}
+          }
           return json({ ok: true, announcement: a });
         }
 

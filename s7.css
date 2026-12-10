@@ -56,3 +56,15 @@
 .hero .dots{background:transparent;padding:10px 0}
 .hero .dots i{background:rgba(255,255,255,.45)}
 .hero .dots i.on{background:#fff}
+
+/* ===== ad video band ===== */
+.ann.annvid{display:block;padding:10px 14px 12px;text-align:right}
+.ann.annvid .anncap{display:flex;align-items:center;gap:8px;justify-content:center;text-align:center}
+.ann.annvid .anncap>div{flex:1 1 auto;min-width:0;overflow-wrap:anywhere}
+.ann .annplay{flex:0 0 auto;width:34px;height:34px;border-radius:50%;border:0;background:#0F2A33;display:flex;align-items:center;justify-content:center;cursor:pointer;padding:0}
+.ann .annplay i{display:block;width:0;height:0;border-left:11px solid #fff;border-top:7px solid transparent;border-bottom:7px solid transparent;margin-left:3px}
+.ann video.annvideo{display:block;width:100%;max-width:100%;aspect-ratio:16/9;object-fit:contain;border-radius:12px;background:#0F2A33;margin-top:10px}
+.annvid-box{margin-top:16px;padding-top:12px;border-top:1px dashed #CBD5E1}
+.annvid-prog{height:8px;border-radius:99px;background:#E2E8EE;overflow:hidden;margin:8px 0}
+.annvid-prog i{display:block;height:100%;width:0;background:#0EA5E9;transition:width .2s}
+.annvid-prev{width:100%;max-width:100%;aspect-ratio:16/9;object-fit:contain;border-radius:12px;margin:8px 0;background:#0F2A33;display:block}
