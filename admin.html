@@ -59,6 +59,14 @@ dialog::backdrop{background:rgba(10,30,36,.5)}
     #tab-stock .acts button { padding: 6px 10px; min-width: 34px; }
     #stockCount { font-size: 12px; opacity: .8; }
 
+
+/* categories tab on phones: actions wrap under the name */
+@media (max-width:560px){
+  #catlist .item{flex-wrap:wrap}
+  #catlist .item .t{flex:1 1 auto;min-width:110px}
+  #catlist .item .acts{width:100%;justify-content:flex-end;margin-top:6px}
+  #catlist .item .acts button{padding:8px 10px;font-size:13px}
+}
 </style>
 </head>
 <body>
@@ -584,7 +592,7 @@ $('catImgFile').addEventListener('change', async () => {
     await api('/api/admin/category', { method: 'POST', headers: {'content-type':'application/json'}, body: JSON.stringify({ name: catImgTarget, image: data }) });
     await loadCatalog(); renderCats();
     msg($('catMsg'), 'صورة القسم اتحفظت ✓', 'ok');
-  } catch (err) { msg($('catMsg'), err.message || 'مشكلة في الصورة'); }
+  } catch (err) { msg($('catMsg'), (err.message || 'مشكلة في الصورة') + ' — اختار الصورة تاني'); return; }
   catImgTarget = null;
 });
 
