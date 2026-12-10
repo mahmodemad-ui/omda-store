@@ -600,6 +600,28 @@ export default {
           return json({ ok: true, categories: cat.categories, catImages: cat.catImages });
         }
 
+        if (path === '/api/admin/cats' && method === 'POST') {
+          const body = await request.json().catch(() => ({}));
+          const cat = await getCatalog(env, request);
+          cat.catImages = cat.catImages && typeof cat.catImages === 'object' ? cat.catImages : {};
+          if (Array.isArray(body.images)) {
+            for (const it of body.images) {
+              const nm = String((it && it.name) || '').trim().slice(0, 60);
+              const pic = it && it.data;
+              if (!nm || typeof pic !== 'string' || !pic.startsWith('data:image/')) continue;
+              const b64 = pic.slice(pic.indexOf(',') + 1);
+              if (b64.length > 400000) continue;
+              const iid = 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+              await env.OMDA.put('img:' + iid, b64);
+              cat.catImages[nm] = '/img/' + iid;
+            }
+          }
+          if (Array.isArray(body.tree)) cat.catsTree = body.tree;
+          if (body.map && typeof body.map === 'object') cat.catMap = body.map;
+          await putCatalog(env, cat);
+          return json({ ok: true, groups: (cat.catsTree || []).length, subs: (cat.catsTree || []).reduce((n, g) => n + ((g && g.subs) || []).length, 0), images: Object.keys(cat.catImages).length });
+        }
+
         if (path === '/api/admin/brand' && method === 'POST') {
           const body = await request.json().catch(() => ({}));
           const cat = await getCatalog(env, request);
