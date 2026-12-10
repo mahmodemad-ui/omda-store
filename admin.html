@@ -123,6 +123,7 @@ dialog{position:fixed;inset:0;margin:auto}
     <button data-tab="ann">الإعلان</button>
     <button data-tab="deliv">التوصيل</button>
     <button data-tab="import">استيراد</button>
+    <button data-tab="data">البيانات</button>
   </div>
   <section id="tab-products">
     <div class="row" style="margin-bottom:10px"><button class="mint" id="addBtn">+ منتج جديد</button></div>
@@ -210,6 +211,33 @@ dialog{position:fixed;inset:0;margin:auto}
       <button id="saveAnnBtn" style="width:100%">حفظ الإعلان</button>
       <div id="annMsg" class="msg"></div>
       <p class="muted" style="margin:12px 0 0">الإعلان بيظهر فوق المتجر تحت اسم المحل، وبيختفي لوحده بعد التاريخ اللي تحطه.</p>
+    </div>
+  </section>
+  <section id="tab-data" hidden>
+    <div class="card">
+      <h3 style="margin:0 0 6px">نسخة احتياطية</h3>
+      <div class="muted" style="margin-bottom:10px">بتاخد صورة كاملة للكتالوج ومعاها صور المنتجات. الملف بينفع ترجّع منه في أي وقت.</div>
+      <button class="mint" id="bkFull" style="width:100%">نزّل نسخة كاملة</button>
+      <div id="bkMsg" class="msg"></div>
+    </div>
+    <div class="card">
+      <h3 style="margin:0 0 6px">رجّع من نسخة</h3>
+      <input id="bkFile" type="file" accept=".json,application/json">
+      <div style="height:8px"></div>
+      <button class="ghost" id="bkRestoreFile" style="width:100%">رجّع من الملف</button>
+      <div id="bkRMsg" class="msg"></div>
+      <div style="height:12px"></div>
+      <h3 style="margin:0 0 6px">نسخ محفوظة على السيرفر</h3>
+      <div id="bkList" class="muted">بنحمّل...</div>
+    </div>
+    <div class="card">
+      <h3 style="margin:0 0 6px">مسح</h3>
+      <div class="muted" style="margin-bottom:10px">كل مسح بياخد نسخة احتياطية الأول. الأقسام والشركات مش بيمسحوا منتجاتهم — لازم تنقلهم بنفسك.</div>
+      <div class="row">
+        <button class="ghost" id="delSel" style="flex:1">مسح المحدد</button>
+        <button class="danger" id="delAll" style="flex:1">مسح كل المنتجات</button>
+      </div>
+      <div id="delMsg" class="msg"></div>
     </div>
   </section>
   <section id="tab-deliv" hidden>
@@ -314,6 +342,19 @@ dialog{position:fixed;inset:0;margin:auto}
     <div id="bMsg" class="msg"></div>
   </div>
 </dialog>
+<dialog id="delDlg" class="dlg">
+  <h3 id="delTitle" style="margin:0 0 6px">تأكيد المسح</h3>
+  <div id="delWhat" class="muted" style="margin-bottom:10px"></div>
+  <div class="muted" style="margin-bottom:6px">هياخد نسخة احتياطية الأول، وتقدر ترجّعها من تبويب «البيانات».</div>
+  <label for="delWord">اكتب «مسح» عشان تأكد</label>
+  <input id="delWord" type="text" autocomplete="off" placeholder="مسح">
+  <div id="delDMsg" class="msg"></div>
+  <div class="row" style="margin-top:10px">
+    <button class="danger" id="delGo" style="flex:1">امسح</button>
+    <button class="ghost" id="delCancel" style="flex:1">إلغاء</button>
+  </div>
+</dialog>
+
 
 <script>
 const imgSrc = (k) => (window.OMDA_IMG && window.OMDA_IMG[k]) || k;
@@ -478,7 +519,7 @@ function renderBrands() {
     return '<div class="item">' +
       '<div class="thumb">' + (b.logo ? '<img src="' + esc(imgSrc(b.logo)) + '" alt="" loading="lazy">' : 'بدون لوجو') + '</div>' +
       '<div class="t"><b>' + esc(b.name) + '</b><span>' + n + ' صنف' + (b.desc ? ' • ' + esc(b.desc.slice(0, 60)) : '') + '</span></div>' +
-      '<div class="acts"><button class="ghost" data-bed="' + esc(b.id) + '">تعديل</button></div></div>';
+      '<div class="acts"><button class="ghost" data-bed="' + esc(b.id) + '">تعديل</button><button class="danger" data-bdel="' + esc(b.id) + '">مسح</button></div></div>';
   }).join('') || '<div class="muted">مفيش شركات لسه. اضغط «+ شركة جديدة».</div>';
 }
 
@@ -595,7 +636,7 @@ function renderProducts() {
     return '<div class="item">' +
       '<div class="thumb">' + (p.image ? '<img src="' + esc(imgSrc(p.image)) + '" alt="" loading="lazy">' : 'بدون صورة') + '</div>' +
       '<div class="t"><b>' + esc(p.name) + '</b><span>' + esc(catLabel(p)) + (p.size ? ' • ' + esc(p.size) : '') + ' • ' + price + ' ' + stock + '</span></div>' +
-      '<div class="acts">' + (p.priceSuggested ? '<button class="ghost" data-approve="' + esc(p.id) + '">موافقة</button> ' : '') + '<button class="ghost" data-edit="' + esc(p.id) + '">تعديل</button></div></div>';
+      '<div class="acts"><input type="checkbox" class="pick" data-pick="' + esc(p.id) + '" aria-label="اختار">' + (p.priceSuggested ? '<button class="ghost" data-approve="' + esc(p.id) + '">موافقة</button> ' : '') + '<button class="ghost" data-edit="' + esc(p.id) + '">تعديل</button>' + '<button class="danger" data-pdel="' + esc(p.id) + '">مسح</button></div></div>';
   }).join('') || '<div class="muted">مفيش منتجات لسه.</div>';
 }
 
@@ -930,12 +971,11 @@ document.addEventListener('click', async (e) => {
   const dc = e.target.closest('[data-delcat]');
   if (dc) {
     const name = dc.getAttribute('data-delcat');
-    if (!confirm('تمسح قسم «' + name + '»؟')) return;
-    try {
-      await api('/api/admin/category', { method: 'POST', headers: {'content-type':'application/json'}, body: JSON.stringify({ name: name, remove: true }) });
-      await loadCatalog(); renderCats();
-      msg($('catMsg'), 'اتمسح ✓', 'ok');
-    } catch (err) { msg($('catMsg'), err.message); }
+    const n = CAT.products.filter((p) => p.category === name).length;
+    openDel({ type: 'category', name: name }, 'مسح قسم',
+      n ? ('القسم «' + name + '» فيه ' + n + ' منتج — مش هينفع يتمسح غير لما تنقلهم.')
+        : ('هيتم مسح القسم «' + name + '» بس، منتجاتك مش هتتلمس.'));
+    return;
   }
 });
 
@@ -966,6 +1006,7 @@ document.querySelectorAll('.tabs button').forEach((b) => {
     $('tab-brands').hidden = t !== 'brands';
     $('tab-import').hidden = t !== 'import';
     $('tab-deliv').hidden = t !== 'deliv';
+    $('tab-data').hidden = t !== 'data';
     if (t === 'deliv') loadDeliv();
     if (t === 'stock') renderStock();
     if (t === 'cats') renderCats();
@@ -1152,6 +1193,173 @@ $('saveDelivBtn').onclick = async () => {
   } catch (e) { msg($('delivMsg'), e.message, 'err'); }
   finally { btn.disabled = false; }
 };
+
+/* ===== data tab: backup / restore / typed-confirm delete ===== */
+let BD_HASH = '';
+let DEL_SCOPE = null;
+
+async function bdRev() {
+  try { const r = await api('/api/admin/catalog-rev'); BD_HASH = r.hash || ''; } catch (e) { BD_HASH = ''; }
+}
+
+function openDel(scope, title, what) {
+  DEL_SCOPE = scope;
+  $('delTitle').textContent = title || 'تأكيد المسح';
+  $('delWhat').textContent = what || '';
+  $('delWord').value = '';
+  msg($('delDMsg'), '');
+  $('delDlg').showModal();
+}
+
+async function bdAfterChange() {
+  await loadCatalog();
+  if (typeof renderProducts === 'function') renderProducts();
+  if (typeof renderBrands === 'function') renderBrands();
+  if (typeof renderCats === 'function') renderCats();
+  await bdRev();
+}
+
+$('delCancel').onclick = () => { $('delDlg').close(); };
+
+$('delGo').onclick = async () => {
+  const word = $('delWord').value.trim();
+  if (word !== 'مسح') { msg($('delDMsg'), 'اكتب «مسح» بالظبط'); return; }
+  if (!DEL_SCOPE) { msg($('delDMsg'), 'مفيش حاجة محددة'); return; }
+  if (!BD_HASH) { msg($('delDMsg'), 'حدّث الصفحة وجرّب تاني'); return; }
+  $('delGo').disabled = true;
+  try {
+    const r = await api('/api/admin/delete', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ scope: DEL_SCOPE, expect: { hash: BD_HASH }, confirm: word }),
+    });
+    $('delDlg').close();
+    await bdAfterChange();
+    const c = (r && r.removed) || {};
+    msg($('delMsg'), 'اتمسح: ' + (c.products || 0) + ' منتج، ' + (c.brands || 0) + ' شركة، ' + (c.categories || 0) + ' قسم — النسخة الاحتياطية ' + r.batch, 'ok');
+    bdBatches();
+  } catch (e) {
+    msg($('delDMsg'), e.message || 'المسح فشل');
+    await bdRev();
+  } finally { $('delGo').disabled = false; }
+};
+
+$('bkFull').onclick = async () => {
+  $('bkFull').disabled = true;
+  try {
+    await bdRev();
+    const r = await api('/api/admin/backup', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ expect: { hash: BD_HASH }, scope: { type: 'products', all: true } }),
+    });
+    const blob = new Blob([JSON.stringify(r.archive)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'omda-backup-' + r.batch + '.json';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    msg($('bkMsg'), 'النسخة اتنزلت: ' + r.archive.counts.products + ' منتج و' + r.archive.counts.media + ' صورة', 'ok');
+    bdBatches();
+  } catch (e) { msg($('bkMsg'), e.message || 'النسخة فشلت'); }
+  finally { $('bkFull').disabled = false; }
+};
+
+$('bkRestoreFile').onclick = async () => {
+  const f = $('bkFile').files && $('bkFile').files[0];
+  if (!f) { msg($('bkRMsg'), 'اختار ملف النسخة الأول'); return; }
+  $('bkRestoreFile').disabled = true;
+  try {
+    const txt = await f.text();
+    let backup = null;
+    try { backup = JSON.parse(txt); } catch (e) { msg($('bkRMsg'), 'الملف مش JSON صالح'); return; }
+    const r = await api('/api/admin/restore', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ backup: backup }),
+    });
+    await bdAfterChange();
+    if (r.identical) msg($('bkRMsg'), 'رجعت زي ما كانت بالظبط ✓', 'ok');
+    else msg($('bkRMsg'), 'اترجعت بس البصمة مختلفة عن وقت النسخة — راجع الكتالوج');
+  } catch (e) { msg($('bkRMsg'), e.message || 'الاسترجاع فشل'); }
+  finally { $('bkRestoreFile').disabled = false; }
+};
+
+async function bdBatches() {
+  const box = $('bkList');
+  if (!box) return;
+  try {
+    const r = await api('/api/admin/trash');
+    const list = (r && r.batches) || [];
+    if (!list.length) { box.innerHTML = 'مفيش نسخ محفوظة.'; return; }
+    box.innerHTML = list.map((b) => {
+      const c = b.counts || {};
+      const when = b.at ? String(b.at).slice(0, 16).replace('T', ' ') : '';
+      return '<div class="item"><div class="t"><b>' + (b.batch || '') + '</b><span>' + when +
+        ' • ' + (c.products || 0) + ' منتج، ' + (c.brands || 0) + ' شركة، ' + (c.categories || 0) + ' قسم، ' + (c.media || 0) + ' صورة</span></div>' +
+        '<div class="acts"><button class="ghost" data-bkrestore="' + (b.batch || '') + '">رجّع</button>' +
+        '<button class="ghost" data-bkdl="' + (b.batch || '') + '">نزّل</button></div></div>';
+    }).join('');
+  } catch (e) { box.innerHTML = 'مش قادرين نجيب النسخ دلوقتي'; }
+}
+
+document.addEventListener('click', async (e) => {
+  const t = e.target;
+  if (!t || !t.getAttribute) return;
+  const pd = t.getAttribute('data-pdel');
+  if (pd) {
+    const p = CAT.products.filter((x) => x.id === pd)[0];
+    openDel({ type: 'products', ids: [pd] }, 'مسح منتج', 'هيتم مسح «' + (p ? p.name : pd) + '» وصورته، وباقي المنتجات مش هتتلمس.');
+    return;
+  }
+  const bd = t.getAttribute('data-bdel');
+  if (bd) {
+    const b = (CAT.brands || []).filter((x) => x.id === bd)[0];
+    const n = CAT.products.filter((p) => p.brandId === bd).length;
+    openDel({ type: 'brand', id: bd }, 'مسح شركة',
+      n ? ('الشركة «' + (b ? b.name : '') + '» مربوطة بـ' + n + ' منتج — مش هينفع تتمسح غير لما تنقلهم.')
+        : ('هيتم مسح «' + (b ? b.name : '') + '» بس، منتجاتك مش هتتلمس.'));
+    return;
+  }
+  const ds = t.getAttribute('data-del-all');
+  if (ds) { openDel({ type: 'products', all: true }, 'مسح كل المنتجات', 'هيتم مسح كل المنتجات (' + CAT.products.length + ')، والأقسام والشركات هتفضل زي ما هي.'); return; }
+  const br = t.getAttribute('data-bkrestore');
+  if (br) {
+    try {
+      const r = await api('/api/admin/restore', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ batch: br }) });
+      await bdAfterChange();
+      msg($('bkRMsg'), r.identical ? 'رجعت زي ما كانت بالظبط ✓' : 'اترجعت بس البصمة مختلفة — راجع الكتالوج', r.identical ? 'ok' : '');
+    } catch (err) { msg($('bkRMsg'), err.message || 'الاسترجاع فشل'); }
+    return;
+  }
+  const bdl = t.getAttribute('data-bkdl');
+  if (bdl) { window.location.href = '/api/admin/backup?batch=' + encodeURIComponent(bdl); return; }
+});
+
+$('delSel').onclick = () => {
+  const ids = Array.prototype.slice.call(document.querySelectorAll('[data-pick]'))
+    .filter((c) => c.checked).map((c) => c.getAttribute('data-pick'));
+  if (!ids.length) { msg($('delMsg'), 'علّم على المنتجات اللي عايز تمسحها من تبويب المنتجات'); return; }
+  openDel({ type: 'products', ids: ids }, 'مسح المحدد', 'هيتم مسح ' + ids.length + ' منتج وصورهم.');
+};
+
+/* the tabs are plain buttons with their own onclick: hook the data tab in without touching them */
+document.querySelectorAll('.tabs button').forEach((b) => {
+  if (b.getAttribute('data-tab') !== 'data') return;
+  const prev = b.onclick;
+  b.onclick = (ev) => {
+    if (prev) prev.call(b, ev);
+    $('tab-data').hidden = false;
+    bdRev(); bdBatches();
+    msg($('bkMsg'), ''); msg($('bkRMsg'), ''); msg($('delMsg'), '');
+  };
+});
+document.querySelectorAll('.tabs button').forEach((b) => {
+  if (b.getAttribute('data-tab') === 'data') return;
+  const prev = b.onclick;
+  b.onclick = (ev) => {
+    if (prev) prev.call(b, ev);
+    $('tab-data').hidden = true;
+  };
+});
+
 </script>
 </body>
 </html>
