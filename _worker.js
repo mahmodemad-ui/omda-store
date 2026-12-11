@@ -517,16 +517,29 @@ async function aAskPhoto(env, q, img) {
     '4) لو الصورة مش واضحة قول إنك مش شايف كويس واطلب صورة أقرب أو أوضح.\n' +
     '5) متوعدش بنتيجة مضمونة، قول «غالباً» أو «الأفضل تجرب».';
   const txt = q || 'الصورة دي فيها بقعة أو حاجة عايز أنضفها، قولي أعمل إيه.';
-  const res = await env.AI.run(A_VMODEL, {
-    messages: [
-      { role: 'system', content: sys },
-      { role: 'user', content: [ { type: 'text', text: txt }, { type: 'image_url', image_url: { url: img } } ] },
-    ],
-    max_tokens: 320,
-    temperature: 0.3,
-  });
-  const out = (res && (res.response || (res.result && res.result.response) || '')) + '';
-  return String(out).trim().slice(0, 700);
+  const b64 = img.slice(img.indexOf(',') + 1);
+  let bin = '';
+  try { bin = atob(b64); } catch (e) { bin = ''; }
+  const bytes = new Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  const attempts = [
+    { messages: [{ role: 'system', content: sys }, { role: 'user', content: txt }], image: bytes },
+    { messages: [{ role: 'system', content: sys }, { role: 'user', content: txt }], image: img },
+    { messages: [{ role: 'system', content: sys }, { role: 'user', content: [{ type: 'text', text: txt }, { type: 'image_url', image_url: { url: img } }] }] },
+  ];
+  let lastErr = '';
+  for (let i = 0; i < attempts.length; i++) {
+    try {
+      const res = await env.AI.run(A_VMODEL, Object.assign({ max_tokens: 320, temperature: 0.3 }, attempts[i]));
+      const out = (res && (res.response || (res.result && res.result.response) || '')) + '';
+      const clean = String(out).trim().slice(0, 700);
+      if (clean) return { text: clean, shape: i };
+      lastErr = 'empty:' + i;
+    } catch (e) {
+      lastErr = String((e && e.message) || e).slice(0, 180) + ' @' + i;
+    }
+  }
+  return { text: '', err: lastErr };
 }
 
 export default {
@@ -579,11 +592,14 @@ export default {
           try { await env.OMDA.put(pkey, String(pc + 1), { expirationTtl: 172800 }); } catch (e) { /* ignore */ }
           await bumpVisitor();
           let vreply = '';
+          let perr = '';
           try {
             if (!env.AI || !env.AI.run) throw new Error('no-ai-binding');
-            vreply = await aAskPhoto(env, q, img);
-          } catch (e) { vreply = ''; }
-          if (!vreply) return json({ ok: true, reply: 'مش قادر أشوف الصورة دلوقتي. ابعتها لنا على واتساب وهنساعدك.', handoff: true, items: [], photo: true });
+            const vr = await aAskPhoto(env, q, img);
+            vreply = (vr && vr.text) || '';
+            if (!vreply) perr = (vr && vr.err) || 'empty';
+          } catch (e) { vreply = ''; perr = String((e && e.message) || e).slice(0, 160); }
+          if (!vreply) return json({ ok: true, reply: 'مش قادر أشوف الصورة دلوقتي. ابعتها لنا على واتساب وهنساعدك.', handoff: true, items: [], photo: true, err: perr });
           const sugg = aMatch(cat, vreply, 3);
           return json({ ok: true, reply: vreply, handoff: false, items: sugg.map(aPublic), photo: true });
         }
