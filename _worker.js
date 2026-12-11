@@ -569,6 +569,21 @@ function aParseDesc(out) {
   if (!d.stain && !d.item) return null;
   return d;
 }
+function aOutOf(res) {
+  if (!res) return '';
+  if (typeof res === 'string') return res;
+  const c = [
+    res.response,
+    res.result && res.result.response,
+    res.description,
+    res.text,
+    res.output,
+    res.choices && res.choices[0] && res.choices[0].message && res.choices[0].message.content,
+    res.choices && res.choices[0] && res.choices[0].text,
+  ];
+  for (let i = 0; i < c.length; i++) if (typeof c[i] === 'string' && c[i].trim()) return c[i];
+  return '';
+}
 async function aDescribe(env, img) {
   const b64 = img.slice(img.indexOf(',') + 1);
   let bin = '';
@@ -585,11 +600,11 @@ async function aDescribe(env, img) {
   for (let i = 0; i < attempts.length; i++) {
     try {
       const res = await env.AI.run(A_VMODEL, Object.assign({ max_tokens: 220, temperature: 0 }, attempts[i]));
-      const out = (res && (res.response || (res.result && res.result.response) || '')) + '';
-      lastRaw = String(out).replace(/\s+/g, ' ').slice(0, 160);
+      const out = aOutOf(res);
+      if (!lastRaw || out) lastRaw = String(out || JSON.stringify(res || {})).replace(/\s+/g, ' ').slice(0, 200);
       const d = aParseDesc(out);
       if (d) return d;
-    } catch (e) { lastRaw = String((e && e.message) || e).slice(0, 160); }
+    } catch (e) { lastRaw = String((e && e.message) || e).slice(0, 200); }
   }
   return { raw: lastRaw };
 }
