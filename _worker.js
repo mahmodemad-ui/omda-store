@@ -440,6 +440,7 @@ function aNorm(s) {
   return String(s || '')
     .replace(/[\u064B-\u0652\u0670\u0640]/g, '')
     .replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/ؤ/g, 'و').replace(/ئ/g, 'ي')
+    .replace(/([\u0621-\u064A])\1+/g, '$1')
     .replace(/[٠-٩]/g, function (d) { return String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)); })
     .toLowerCase()
     .replace(/[^\u0621-\u064Aa-z0-9\s]/g, ' ')
@@ -458,6 +459,7 @@ function aMatch(cat, q, limit) {
     let score = 0;
     qt.forEach(function (t) {
       const numeric = /^[0-9]+(\.[0-9]+)?$/.test(t);
+      if (!numeric && t.length < 3) return;
       if (name.indexOf(t) >= 0) score += 3;
       else if (numeric && size.indexOf(t) >= 0) score += 3;
       else if (brand.indexOf(t) >= 0) score += 2;
@@ -506,6 +508,21 @@ async function aAsk(env, q, hits) {
 /* ===== assistant: photo (stain) path ===== */
 const A_VMODEL = '@cf/meta/llama-3.2-11b-vision-instruct';
 const A_PCAP = 100;
+function aCleanOut(s, cap) {
+  let t = String(s || '').replace(/\r/g, '').replace(/[ \t]+/g, ' ').trim();
+  t = t.replace(/^["'«»\s]+/, '').replace(/["'«»\s]+$/, '');
+  const words = t.split(/\s+/);
+  const seen = new Set();
+  let cut = words.length;
+  for (let i = 0; i + 4 < words.length; i++) {
+    const g = words.slice(i, i + 5).join(' ');
+    if (seen.has(g)) { cut = i; break; }
+    seen.add(g);
+  }
+  t = words.slice(0, cut).join(' ').trim();
+  if (t.length > cap) t = t.slice(0, cap).trim();
+  return t;
+}
 async function aAskPhoto(env, q, img) {
   const sys = 'انت مساعد محل العمدة للمنظفات في شبين الكوم. العميل بيبعتلك صورة لحاجة عايز ينضفها أو بقعة، وممكن يكتب سؤاله.\n' +
     'شكل الرد: 3 سطور بالكتير، مصري بسيط، من غير مقدمات.\n' +
@@ -530,9 +547,9 @@ async function aAskPhoto(env, q, img) {
   let lastErr = '';
   for (let i = 0; i < attempts.length; i++) {
     try {
-      const res = await env.AI.run(A_VMODEL, Object.assign({ max_tokens: 320, temperature: 0.3 }, attempts[i]));
+      const res = await env.AI.run(A_VMODEL, Object.assign({ max_tokens: 140, temperature: 0.2 }, attempts[i]));
       const out = (res && (res.response || (res.result && res.result.response) || '')) + '';
-      const clean = String(out).trim().slice(0, 700);
+      const clean = aCleanOut(out, 320);
       if (clean) return { text: clean, shape: i };
       lastErr = 'empty:' + i;
     } catch (e) {
