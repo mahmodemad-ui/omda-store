@@ -502,6 +502,33 @@ async function aAsk(env, q, hits) {
   return String(txt).trim().slice(0, 600);
 }
 
+
+/* ===== assistant: photo (stain) path ===== */
+const A_VMODEL = '@cf/meta/llama-3.2-11b-vision-instruct';
+const A_PCAP = 100;
+async function aAskPhoto(env, q, img) {
+  const sys = 'انت مساعد محل العمدة للمنظفات في شبين الكوم. العميل بيبعتلك صورة لحاجة عايز ينضفها أو بقعة، وممكن يكتب سؤاله.\n' +
+    'شكل الرد: 3 سطور بالكتير، مصري بسيط، من غير مقدمات.\n' +
+    'قول الأول إيه اللي شايفه في الصورة (نوع البقعة أو السطح)، وبعدين أول خطوة عملية واحدة أو اتنين.\n' +
+    'قواعد أمان لازم تلتزم بيها:\n' +
+    '1) لو مش متأكد من نوع القماش أو اللون أو إن النصيحة ممكن تضر الحاجة (حرير، صوف، جلد، قماش ملوّن غامق، رخام، خشب مطلي، أسطح لامعة) قول بصراحة: «مش متأكد، جرّبها في حتة مخفية الأول أو اسأل في المحل» ومتديش نصيحة قوية.\n' +
+    '2) ممنوع تخلط مواد كيميائية في نصيحتك (خصوصاً كلور مع أمونيا أو مع أحماض) ولو الموضوع يستدعي خلط نبه إن الخلط خطر وممكن يطلع غازات.\n' +
+    '3) ممنوع تذكر أسماء منتجات أو ماركات أو أسعار، وممنوع تقول إننا بنبيع حاجة معينة.\n' +
+    '4) لو الصورة مش واضحة قول إنك مش شايف كويس واطلب صورة أقرب أو أوضح.\n' +
+    '5) متوعدش بنتيجة مضمونة، قول «غالباً» أو «الأفضل تجرب».';
+  const txt = q || 'الصورة دي فيها بقعة أو حاجة عايز أنضفها، قولي أعمل إيه.';
+  const res = await env.AI.run(A_VMODEL, {
+    messages: [
+      { role: 'system', content: sys },
+      { role: 'user', content: [ { type: 'text', text: txt }, { type: 'image_url', image_url: { url: img } } ] },
+    ],
+    max_tokens: 320,
+    temperature: 0.3,
+  });
+  const out = (res && (res.response || (res.result && res.result.response) || '')) + '';
+  return String(out).trim().slice(0, 700);
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -542,6 +569,24 @@ export default {
         if (v.hn >= A_HOUR) return json({ ok: true, reply: 'وصلت حد الأسئلة في الساعة (10 أسئلة). جرّب تاني بعد شوية، أو اكتب لنا على واتساب.', handoff: true, items: [], limited: 'hour' });
         if (v.dn >= A_DAY) return json({ ok: true, reply: 'وصلت حد الأسئلة النهاردة (40 سؤال). كلمنا على واتساب وأهلاً بيك تاني بكرة.', handoff: true, items: [], limited: 'day' });
         const cat = await getCatalog(env, request);
+        const img = (typeof body.img === 'string' && /^data:image\/(jpeg|png|webp);base64,/.test(body.img)) ? body.img : '';
+        if (img) {
+          if (img.length > 1600000) return json({ ok: true, reply: 'الصورة كبيرة أوي. صوّرها تاني من مسافة أبعد شوية وجرّب.', handoff: false, items: [], photo: true });
+          const pkey = 'a:pc:' + day;
+          let pc = 0;
+          try { pc = Number((await env.OMDA.get(pkey)) || 0); } catch (e) { pc = 0; }
+          if (pc >= A_PCAP) { await bumpVisitor(); return json({ ok: true, reply: 'وصلت حد الصور النهاردة. ابعتها لنا على واتساب وهنساعدك برضه.', handoff: true, items: [], photo: true }); }
+          try { await env.OMDA.put(pkey, String(pc + 1), { expirationTtl: 172800 }); } catch (e) { /* ignore */ }
+          await bumpVisitor();
+          let vreply = '';
+          try {
+            if (!env.AI || !env.AI.run) throw new Error('no-ai-binding');
+            vreply = await aAskPhoto(env, q, img);
+          } catch (e) { vreply = ''; }
+          if (!vreply) return json({ ok: true, reply: 'مش قادر أشوف الصورة دلوقتي. ابعتها لنا على واتساب وهنساعدك.', handoff: true, items: [], photo: true });
+          const sugg = aMatch(cat, vreply, 3);
+          return json({ ok: true, reply: vreply, handoff: false, items: sugg.map(aPublic), photo: true });
+        }
         const hits = aMatch(cat, q, A_TOP);
         if (!hits.length) {
           await bumpVisitor();
