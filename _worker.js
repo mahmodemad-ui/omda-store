@@ -513,6 +513,7 @@ async function aAsk(env, q, hits) {
 
 /* ===== assistant: photo (stain) path ===== */
 const A_VMODEL = '@cf/meta/llama-3.2-11b-vision-instruct';
+const A_ADV = '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
 const A_PCAP = 100;
 function aCleanOut(s, cap) {
   let t = String(s || '').replace(/\r/g, '').replace(/[ \t]+/g, ' ').trim();
@@ -608,16 +609,24 @@ async function aDescribe(env, img) {
   }
   return { raw: lastRaw };
 }
+const A_DRY = /cardboard|paper|carton|wood|timber|electronic|laptop|phone|keyboard|leather|shoe|book/i;
+function aSurfaceClass(s) {
+  const t = String(s || '').toLowerCase();
+  if (!t || /unknown|unclear|not sure/i.test(t)) return 'unknown';
+  if (A_DRY.test(t)) return 'dry';
+  return 'wet';
+}
 async function aAdvice(env, q, d) {
-  const sys = 'انت مساعد محل العمدة للمنظفات في شبين الكوم. بتكلم العميل مباشرة بالعامية المصرية، زي الكلام العادي.\n' +
-    'العميل بعت صورة، وتحت فيه معلومات عنها. اكتب له رد من 3 سطور بالكتير.\n' +
-    'شكل الرد المطلوب (ده شكل بس، متنسخش الكلام): «شايف بقعة زيت على تيشيرت قطن. حط صابون سائل على البقعة وسيبها ربع ساعة. بعد كده اغسلها بميه دافية.»\n' +
-    'ممنوع تماماً:\n' +
-    '- أي سعر أو رقم فلوس.\n' +
-    '- أي ماركة أو اسم منتج.\n' +
-    '- أي كلام عن الصورة أو عن الوصف أو عن الكاميرا (زي «الصورة مش واضحة» أو «لو الوصف ناقص»). لو المعلومات ناقصة اكتب نصيحة عامة آمنة من غير ما تذكر إن فيه حاجة ناقصة.\n' +
-    '- أي مقدمة أو خاتمة أو ترقيم أو رموز.\n' +
-    'لو السطح حساس (حرير، صوف، جلد، رخام، خشب مطلي، قماش غامق) قول يجرّب في حتة مخفية الأول. ومتخلطش مواد كيميائية مع بعض.';
+  const cls = aSurfaceClass(d.surface);
+  const sys = 'انت مساعد محل العمدة للمنظفات في شبين الكوم. بتكلم العميل مباشرة بالعامية المصرية، كلام بسيط زي واحد بيقول لواحد تاني.\n' +
+    'اكتب جملتين أو تلاتة قصار بس. من غير مقدمات ولا ترقيم ولا رموز ولا عناوين.\n' +
+    'قواعد لازم تلتزم بيها:\n' +
+    '- ممنوع أي سعر أو ماركة أو اسم منتج.\n' +
+    '- ممنوع أي كلام عن الصورة أو عن الوصف أو عن الكاميرا.\n' +
+    '- ممنوع تخلط مواد كيميائية مع بعض، ولو الخلط خطر نبه إنه خطر.\n' +
+    '- لو السطح حساس (حرير، صوف، جلد، رخام، خشب مطلي، قماش غامق) قول يجرّب في حتة مخفية الأول.\n' +
+    (cls === 'dry' ? '- السطح ده ما يتحملش الميه. ممنوع تماماً تقول اغسلها أو انقعها أو تستخدم ميه كتير. النصيحة تكون تنضيف جاف بس (قفشة أو قماشة ناشفة أو فرشاة ناعمة).\n' : '') +
+    'شكل الرد: «البقعة دي دهنية. حط عليها شوية صابون سائل وسيبها ربع ساعة، وبعدين اغسلها بميه دافية. لو القماش غامق جرّبها في حتة مخفية الأول.»';
   const user = 'معلومات الصورة:\n' +
     '- السطح: ' + (d.surface || 'مش معروف') + '\n' +
     '- الحاجة: ' + (d.item || 'مش معروفة') + '\n' +
@@ -625,13 +634,16 @@ async function aAdvice(env, q, d) {
     '- نوع البقعة: ' + (d.kind || 'unknown') + '\n' +
     '- لون البقعة: ' + (d.colour || 'مش معروف') + '\n\n' +
     'سؤال العميل: ' + (q || 'إزاي أنضف البقعة دي؟');
-  const res = await env.AI.run(A_MODEL, {
-    messages: [{ role: 'system', content: sys }, { role: 'user', content: user }],
-    max_tokens: 200,
-    temperature: 0.2,
-  });
-  const txt = aOutOf(res);
-  return aCleanOut(txt, 400);
+  const msgs = [{ role: 'system', content: sys }, { role: 'user', content: user }];
+  try {
+    const res = await env.AI.run(A_ADV, { messages: msgs, max_tokens: 220, temperature: 0.3 });
+    const txt = aCleanOut(aOutOf(res), 400);
+    if (txt) return txt;
+  } catch (e) { /* fall through to the small model */ }
+  try {
+    const res2 = await env.AI.run(A_MODEL, { messages: msgs, max_tokens: 200, temperature: 0.25 });
+    return aCleanOut(aOutOf(res2), 400);
+  } catch (e) { return ''; }
 }
 
 export default {
@@ -691,6 +703,9 @@ export default {
             if (desc && desc.raw !== undefined && !desc.surface && !desc.item) { perr = 'no-desc: ' + desc.raw; desc = null; }
             if (!desc) perr = perr || 'no-desc';
           } catch (e) { desc = null; perr = String((e && e.message) || e).slice(0, 160); }
+          if (desc && desc.clear !== false && aSurfaceClass(desc.surface) === 'unknown' && !desc.stain) {
+            return json({ ok: true, reply: 'مش شايف البقعة كويس. قرّب الكاميرا على البقعة نفسها وصوّرها في نور أحسن، أو ابعت الصورة على واتساب وهنساعدك.', handoff: true, items: [], photo: true });
+          }
           if (!desc || desc.clear === false) {
             return json({ ok: true, reply: 'الصورة مش واضحة عندي. صوّرها تاني في نور أحسن وقريب شوية، أو ابعتها على واتساب وهنساعدك.', handoff: true, items: [], photo: true, err: perr });
           }
@@ -1392,6 +1407,12 @@ export default {
             hashBefore: before, hashAfter: after, expected: backup.hash || '',
             identical: !!backup.hash && after === backup.hash,
           });
+        }
+
+        if (path === '/api/admin/ai-agree' && method === 'POST') {
+          const out = {};
+          try { out.adv = await env.AI.run(A_ADV, { prompt: 'agree' }); } catch (e) { out.advErr = String((e && e.message) || e).slice(0, 200); }
+          return json({ ok: true, out: out });
         }
 
         if (path === '/api/admin/code' && method === 'POST') {
