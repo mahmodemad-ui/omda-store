@@ -568,8 +568,9 @@ export default {
 
       if (path === '/api/assist' && method === 'POST') {
         const body = await request.json().catch(() => ({}));
+        const img = (typeof body.img === 'string' && /^data:image\/(jpeg|png|webp);base64,/.test(body.img)) ? body.img : '';
         const q = String(body.q || '').slice(0, 300).trim();
-        if (!q) return json({ ok: false, error: 'اكتب سؤالك الأول' }, 400);
+        if (!q && !img) return json({ ok: false, error: 'اكتب سؤالك الأول' }, 400);
         const vid = aVisitor(request);
         const day = new Date().toISOString().slice(0, 10);
         const hour = new Date().toISOString().slice(0, 13);
@@ -582,7 +583,6 @@ export default {
         if (v.hn >= A_HOUR) return json({ ok: true, reply: 'وصلت حد الأسئلة في الساعة (10 أسئلة). جرّب تاني بعد شوية، أو اكتب لنا على واتساب.', handoff: true, items: [], limited: 'hour' });
         if (v.dn >= A_DAY) return json({ ok: true, reply: 'وصلت حد الأسئلة النهاردة (40 سؤال). كلمنا على واتساب وأهلاً بيك تاني بكرة.', handoff: true, items: [], limited: 'day' });
         const cat = await getCatalog(env, request);
-        const img = (typeof body.img === 'string' && /^data:image\/(jpeg|png|webp);base64,/.test(body.img)) ? body.img : '';
         if (img) {
           if (img.length > 1600000) return json({ ok: true, reply: 'الصورة كبيرة أوي. صوّرها تاني من مسافة أبعد شوية وجرّب.', handoff: false, items: [], photo: true });
           const pkey = 'a:pc:' + day;
@@ -599,7 +599,7 @@ export default {
             vreply = (vr && vr.text) || '';
             if (!vreply) perr = (vr && vr.err) || 'empty';
           } catch (e) { vreply = ''; perr = String((e && e.message) || e).slice(0, 160); }
-          if (!vreply) return json({ ok: true, reply: 'مش قادر أشوف الصورة دلوقتي. ابعتها لنا على واتساب وهنساعدك.', handoff: true, items: [], photo: true, err: perr });
+          if (!vreply) return json({ ok: true, reply: 'قراية الصور لسه بتتفعّل عندنا. ابعت الصورة على واتساب دلوقتي وهنساعدك، وقريب هتقدر تبعتها هنا على طول.', handoff: true, items: [], photo: true, err: perr });
           const sugg = aMatch(cat, vreply, 3);
           return json({ ok: true, reply: vreply, handoff: false, items: sugg.map(aPublic), photo: true });
         }
@@ -1295,6 +1295,15 @@ export default {
             hashBefore: before, hashAfter: after, expected: backup.hash || '',
             identical: !!backup.hash && after === backup.hash,
           });
+        }
+
+        if (path === '/api/admin/ai-agree' && method === 'POST') {
+          try {
+            const r = await env.AI.run(A_VMODEL, { prompt: 'agree' });
+            return json({ ok: true, result: r });
+          } catch (e) {
+            return json({ ok: false, error: String((e && e.message) || e).slice(0, 300) }, 500);
+          }
         }
 
         if (path === '/api/admin/code' && method === 'POST') {
