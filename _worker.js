@@ -449,6 +449,12 @@ function aNorm(s) {
 function aTokens(s) {
   return aNorm(s).split(' ').filter(function (t) { return t.length >= 2 && !A_STOP.has(t); });
 }
+function aWordHit(hay, t) {
+  if (!hay) return false;
+  const ws = hay.split(' ');
+  for (let i = 0; i < ws.length; i++) if (ws[i].indexOf(t) === 0) return true;
+  return false;
+}
 function aMatch(cat, q, limit) {
   const qt = aTokens(q);
   if (!qt.length) return [];
@@ -460,9 +466,9 @@ function aMatch(cat, q, limit) {
     qt.forEach(function (t) {
       const numeric = /^[0-9]+(\.[0-9]+)?$/.test(t);
       if (!numeric && t.length < 3) return;
-      if (name.indexOf(t) >= 0) score += 3;
+      if (aWordHit(name, t)) score += 3;
       else if (numeric && size.indexOf(t) >= 0) score += 3;
-      else if (brand.indexOf(t) >= 0) score += 2;
+      else if (aWordHit(brand, t)) score += 2;
       else if (sub.indexOf(t) >= 0 || catn.indexOf(t) >= 0) score += 1;
     });
     if (score >= 3) scored.push([score, p]);
@@ -523,40 +529,85 @@ function aCleanOut(s, cap) {
   if (t.length > cap) t = t.slice(0, cap).trim();
   return t;
 }
-async function aAskPhoto(env, q, img) {
-  const sys = 'انت مساعد محل العمدة للمنظفات في شبين الكوم. العميل بيبعتلك صورة لحاجة عايز ينضفها أو بقعة، وممكن يكتب سؤاله.\n' +
-    'شكل الرد: 3 سطور بالكتير، مصري بسيط، من غير مقدمات.\n' +
-    'قول الأول إيه اللي شايفه في الصورة (نوع البقعة أو السطح)، وبعدين أول خطوة عملية واحدة أو اتنين.\n' +
-    'قواعد أمان لازم تلتزم بيها:\n' +
-    '1) لو مش متأكد من نوع القماش أو اللون أو إن النصيحة ممكن تضر الحاجة (حرير، صوف، جلد، قماش ملوّن غامق، رخام، خشب مطلي، أسطح لامعة) قول بصراحة: «مش متأكد، جرّبها في حتة مخفية الأول أو اسأل في المحل» ومتديش نصيحة قوية.\n' +
-    '2) ممنوع تخلط مواد كيميائية في نصيحتك (خصوصاً كلور مع أمونيا أو مع أحماض) ولو الموضوع يستدعي خلط نبه إن الخلط خطر وممكن يطلع غازات.\n' +
-    '3) ممنوع تذكر أسماء منتجات أو ماركات أو أسعار، وممنوع تقول إننا بنبيع حاجة معينة.\n' +
-    '4) لو الصورة مش واضحة قول إنك مش شايف كويس واطلب صورة أقرب أو أوضح.\n' +
-    '5) متوعدش بنتيجة مضمونة، قول «غالباً» أو «الأفضل تجرب».';
-  const txt = q || 'الصورة دي فيها بقعة أو حاجة عايز أنضفها، قولي أعمل إيه.';
+const A_VPROMPT = 'You are the eyes for a cleaning-shop assistant in Egypt. Look at the photo and reply with JSON only, no prose, no markdown.\n' +
+  'Shape: {"clear":true,"surface":"","item":"","stain":"","kind":"unknown","colour":"","text_on_item":""}\n' +
+  '- clear: false when the photo is blurry, too dark, or you cannot tell what it shows.\n' +
+  '- surface: what the stain or dirt sits on (cotton shirt, jeans, upholstery, carpet, tile, marble, wood, glass, metal, plastic, dish, hands, other, unknown).\n' +
+  '- item: the object or product in the photo, in plain English.\n' +
+  '- stain: what the stain or dirt looks like, in plain English, short. Empty string when you see none.\n' +
+  '- kind: one of grease, oil, ink, rust, food, coffee, tea, blood, mud, dust, soap, unknown.\n' +
+  '- colour: the colour of the stain.\n' +
+  '- text_on_item: any brand or product text printed on the item, exactly as printed, empty string when none.';
+function aParseDesc(out) {
+  const s = String(out || '');
+  const i = s.indexOf('{');
+  const j = s.lastIndexOf('}');
+  if (i < 0 || j <= i) return null;
+  let o = null;
+  try { o = JSON.parse(s.slice(i, j + 1)); } catch (e) { return null; }
+  if (!o || typeof o !== 'object') return null;
+  const g = function (k) { return typeof o[k] === 'string' ? o[k].trim().slice(0, 90) : ''; };
+  const d = {
+    clear: o.clear !== false,
+    surface: g('surface'),
+    item: g('item'),
+    stain: g('stain'),
+    kind: g('kind').toLowerCase(),
+    colour: g('colour'),
+    text: g('text_on_item'),
+  };
+  if (!d.surface && !d.item && !d.stain) return null;
+  if (!d.stain && !d.item) return null;
+  return d;
+}
+async function aDescribe(env, img) {
   const b64 = img.slice(img.indexOf(',') + 1);
   let bin = '';
   try { bin = atob(b64); } catch (e) { bin = ''; }
   const bytes = new Array(bin.length);
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  const ask = 'Describe this photo as JSON.';
   const attempts = [
-    { messages: [{ role: 'system', content: sys }, { role: 'user', content: txt }], image: bytes },
-    { messages: [{ role: 'system', content: sys }, { role: 'user', content: txt }], image: img },
-    { messages: [{ role: 'system', content: sys }, { role: 'user', content: [{ type: 'text', text: txt }, { type: 'image_url', image_url: { url: img } }] }] },
+    { messages: [{ role: 'system', content: A_VPROMPT }, { role: 'user', content: ask }], image: bytes },
+    { messages: [{ role: 'system', content: A_VPROMPT }, { role: 'user', content: ask }], image: img },
+    { messages: [{ role: 'system', content: A_VPROMPT }, { role: 'user', content: [{ type: 'text', text: ask }, { type: 'image_url', image_url: { url: img } }] }] },
   ];
-  let lastErr = '';
   for (let i = 0; i < attempts.length; i++) {
     try {
-      const res = await env.AI.run(A_VMODEL, Object.assign({ max_tokens: 140, temperature: 0.2 }, attempts[i]));
+      const res = await env.AI.run(A_VMODEL, Object.assign({ max_tokens: 200, temperature: 0 }, attempts[i]));
       const out = (res && (res.response || (res.result && res.result.response) || '')) + '';
-      const clean = aCleanOut(out, 320);
-      if (clean) return { text: clean, shape: i };
-      lastErr = 'empty:' + i;
-    } catch (e) {
-      lastErr = String((e && e.message) || e).slice(0, 180) + ' @' + i;
-    }
+      const d = aParseDesc(out);
+      if (d) return d;
+    } catch (e) { /* try the next input shape */ }
   }
-  return { text: '', err: lastErr };
+  return null;
+}
+async function aAdvice(env, q, d) {
+  const sys = 'انت مساعد محل العمدة للمنظفات في شبين الكوم. العميل بعت صورة، والكاميرا وصفتها لك. اكتب نصيحة تنظيف بالعامية المصرية.\n' +
+    'شكل الرد: 3 سطور بالكتير، من غير مقدمات ولا عناوين ولا رموز ولا ترقيم.\n' +
+    'السطر الأول: قول باختصار إيه اللي شايفه في الصورة (نوع البقعة والسطح).\n' +
+    'بعد كده خطوة أو اتنين عمليين بالترتيب.\n' +
+    'قواعد:\n' +
+    '1) ممنوع أي سعر أو رقم فلوس، وممنوع تذكر ماركة أو منتج بالاسم.\n' +
+    '2) ممنوع تخلط مواد كيميائية (كلور مع أمونيا أو أحماض) ولو الخلط خطر نبه إنه خطر.\n' +
+    '3) لو السطح حساس (حرير، صوف، جلد، رخام، خشب مطلي، قماش غامق) قول يجرّب في حتة مخفية الأول.\n' +
+    '4) لو الوصف ناقص قول «الصورة مش واضحة» واطلب صورة أقرب.\n' +
+    '5) متوعدش بنتيجة مضمونة، استخدم «غالباً» أو «الأفضل تجرب».';
+  const user = 'وصف الصورة من الكاميرا:\n' +
+    'السطح: ' + (d.surface || 'مش واضح') + '\n' +
+    'الحاجة: ' + (d.item || 'مش واضح') + '\n' +
+    'البقعة: ' + (d.stain || 'مفيش بقعة واضحة') + '\n' +
+    'النوع: ' + (d.kind || 'unknown') + '\n' +
+    'اللون: ' + (d.colour || 'مش واضح') + '\n' +
+    'نص على العبوة: ' + (d.text || 'مفيش') + '\n\n' +
+    'سؤال العميل: ' + (q || 'إزاي أنضف البقعة دي؟');
+  const res = await env.AI.run(A_MODEL, {
+    messages: [{ role: 'system', content: sys }, { role: 'user', content: user }],
+    max_tokens: 220,
+    temperature: 0.3,
+  });
+  const txt = (res && (res.response || (res.result && res.result.response) || '')) + '';
+  return aCleanOut(txt, 400);
 }
 
 export default {
@@ -608,16 +659,20 @@ export default {
           if (pc >= A_PCAP) { await bumpVisitor(); return json({ ok: true, reply: 'وصلت حد الصور النهاردة. ابعتها لنا على واتساب وهنساعدك برضه.', handoff: true, items: [], photo: true }); }
           try { await env.OMDA.put(pkey, String(pc + 1), { expirationTtl: 172800 }); } catch (e) { /* ignore */ }
           await bumpVisitor();
-          let vreply = '';
+          let desc = null;
           let perr = '';
           try {
             if (!env.AI || !env.AI.run) throw new Error('no-ai-binding');
-            const vr = await aAskPhoto(env, q, img);
-            vreply = (vr && vr.text) || '';
-            if (!vreply) perr = (vr && vr.err) || 'empty';
-          } catch (e) { vreply = ''; perr = String((e && e.message) || e).slice(0, 160); }
-          if (!vreply) return json({ ok: true, reply: 'مش قادر أشوف الصورة دلوقتي. ابعتها لنا على واتساب وهنساعدك.', handoff: true, items: [], photo: true, err: perr });
-          const sugg = aMatch(cat, vreply, 3);
+            desc = await aDescribe(env, img);
+            if (!desc) perr = 'no-desc';
+          } catch (e) { desc = null; perr = String((e && e.message) || e).slice(0, 160); }
+          if (!desc || desc.clear === false) {
+            return json({ ok: true, reply: 'الصورة مش واضحة عندي. صوّرها تاني في نور أحسن وقريب شوية، أو ابعتها على واتساب وهنساعدك.', handoff: true, items: [], photo: true, err: perr });
+          }
+          let vreply = '';
+          try { vreply = await aAdvice(env, q, desc); } catch (e) { vreply = ''; perr = String((e && e.message) || e).slice(0, 160); }
+          if (!vreply) return json({ ok: true, reply: 'مش قادر أرد على الصورة دلوقتي. ابعتها لنا على واتساب وهنساعدك.', handoff: true, items: [], photo: true, err: perr });
+          const sugg = aMatch(cat, (q || '') + ' ' + (desc.text || '') + ' ' + (desc.item || ''), 3);
           return json({ ok: true, reply: vreply, handoff: false, items: sugg.map(aPublic), photo: true });
         }
         const hits = aMatch(cat, q, A_TOP);
