@@ -599,7 +599,7 @@ export default {
             vreply = (vr && vr.text) || '';
             if (!vreply) perr = (vr && vr.err) || 'empty';
           } catch (e) { vreply = ''; perr = String((e && e.message) || e).slice(0, 160); }
-          if (!vreply) return json({ ok: true, reply: 'قراية الصور لسه بتتفعّل عندنا. ابعت الصورة على واتساب دلوقتي وهنساعدك، وقريب هتقدر تبعتها هنا على طول.', handoff: true, items: [], photo: true, err: perr });
+          if (!vreply) return json({ ok: true, reply: 'مش قادر أشوف الصورة دلوقتي. ابعتها لنا على واتساب وهنساعدك.', handoff: true, items: [], photo: true, err: perr });
           const sugg = aMatch(cat, vreply, 3);
           return json({ ok: true, reply: vreply, handoff: false, items: sugg.map(aPublic), photo: true });
         }
@@ -1295,15 +1295,6 @@ export default {
             hashBefore: before, hashAfter: after, expected: backup.hash || '',
             identical: !!backup.hash && after === backup.hash,
           });
-        }
-
-        if (path === '/api/admin/ai-agree' && method === 'POST') {
-          try {
-            const r = await env.AI.run(A_VMODEL, { prompt: 'agree' });
-            return json({ ok: true, result: r });
-          } catch (e) {
-            return json({ ok: false, error: String((e && e.message) || e).slice(0, 300) }, 500);
-          }
         }
 
         if (path === '/api/admin/code' && method === 'POST') {
