@@ -734,8 +734,8 @@ export default {
             if (desc && desc.raw !== undefined && !desc.surface && !desc.item) { perr = 'no-desc: ' + desc.raw; desc = null; }
             if (!desc) perr = perr || 'no-desc';
           } catch (e) { desc = null; perr = String((e && e.message) || e).slice(0, 160); }
-          if (desc && desc.clear !== false && aSurfaceClass(desc.surface) === 'unknown' && !desc.stain) {
-            return json({ ok: true, reply: 'مش شايف البقعة كويس. قرّب الكاميرا على البقعة نفسها وصوّرها في نور أحسن، أو ابعت الصورة على واتساب وهنساعدك.', handoff: true, items: [], photo: true });
+          if (desc && desc.clear !== false && aSurfaceClass(desc.surface) === 'unknown') {
+            return json({ ok: true, reply: 'مش شايف السطح إيه بالظبط من الصورة. قولي البقعة على إيه (قميص، سيراميك، خشب، كرتون...) وأنا أقولك الخطوات، أو ابعت لنا على واتساب وهنساعدك.', handoff: true, items: [], photo: true });
           }
           if (!desc || desc.clear === false) {
             return json({ ok: true, reply: 'الصورة مش واضحة عندي. صوّرها تاني في نور أحسن وقريب شوية، أو ابعتها على واتساب وهنساعدك.', handoff: true, items: [], photo: true, err: perr });
