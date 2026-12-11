@@ -529,34 +529,43 @@ function aCleanOut(s, cap) {
   if (t.length > cap) t = t.slice(0, cap).trim();
   return t;
 }
-const A_VPROMPT = 'You are the eyes for a cleaning-shop assistant in Egypt. Look at the photo and reply with JSON only, no prose, no markdown.\n' +
-  'Shape: {"clear":true,"surface":"","item":"","stain":"","kind":"unknown","colour":"","text_on_item":""}\n' +
-  '- clear: false when the photo is blurry, too dark, or you cannot tell what it shows.\n' +
-  '- surface: what the stain or dirt sits on (cotton shirt, jeans, upholstery, carpet, tile, marble, wood, glass, metal, plastic, dish, hands, other, unknown).\n' +
-  '- item: the object or product in the photo, in plain English.\n' +
-  '- stain: what the stain or dirt looks like, in plain English, short. Empty string when you see none.\n' +
-  '- kind: one of grease, oil, ink, rust, food, coffee, tea, blood, mud, dust, soap, unknown.\n' +
-  '- colour: the colour of the stain.\n' +
-  '- text_on_item: any brand or product text printed on the item, exactly as printed, empty string when none.';
+const A_VPROMPT = 'You are the eyes for a cleaning-shop assistant in Egypt. Look at the photo and answer in exactly six lines, plain text, no markdown, no extra words.\n' +
+  'surface: what the stain or dirt sits on (cotton shirt, jeans, upholstery, carpet, tile, marble, wood, glass, metal, plastic, dish, hands, other, unknown)\n' +
+  'item: the object or product in the photo, in plain English\n' +
+  'stain: what the stain or dirt looks like, short. write none if you see no stain\n' +
+  'kind: one of grease, oil, ink, rust, food, coffee, tea, blood, mud, dust, soap, unknown\n' +
+  'colour: the colour of the stain\n' +
+  'clear: yes or no (no when the photo is blurry, too dark, or you cannot tell what it shows)';
 function aParseDesc(out) {
   const s = String(out || '');
   const i = s.indexOf('{');
   const j = s.lastIndexOf('}');
-  if (i < 0 || j <= i) return null;
-  let o = null;
-  try { o = JSON.parse(s.slice(i, j + 1)); } catch (e) { return null; }
-  if (!o || typeof o !== 'object') return null;
-  const g = function (k) { return typeof o[k] === 'string' ? o[k].trim().slice(0, 90) : ''; };
-  const d = {
-    clear: o.clear !== false,
-    surface: g('surface'),
-    item: g('item'),
-    stain: g('stain'),
-    kind: g('kind').toLowerCase(),
-    colour: g('colour'),
-    text: g('text_on_item'),
-  };
-  if (!d.surface && !d.item && !d.stain) return null;
+  if (i >= 0 && j > i) {
+    let o = null;
+    try { o = JSON.parse(s.slice(i, j + 1)); } catch (e) { o = null; }
+    if (o && typeof o === 'object') {
+      const g = function (k2) { return typeof o[k2] === 'string' ? o[k2].trim().slice(0, 90) : ''; };
+      const dj = { clear: o.clear !== false, surface: g('surface'), item: g('item'), stain: g('stain'), kind: g('kind').toLowerCase(), colour: g('colour'), text: g('text_on_item') };
+      if ((dj.surface || dj.item || dj.stain) && (dj.stain || dj.item)) return dj;
+    }
+  }
+  const d = { clear: true, surface: '', item: '', stain: '', kind: '', colour: '', text: '' };
+  let seen = 0;
+  String(s).split(/\n+/).forEach(function (line) {
+    const mm = line.match(/^\s*[-*]?\s*([a-zA-Z_ ]{3,20})\s*[:=]\s*(.+?)\s*$/);
+    if (!mm) return;
+    const key = mm[1].trim().toLowerCase().replace(/\s+/g, '_');
+    let val = mm[2].trim().replace(/^["'«»]+|["'«».]+$/g, '').slice(0, 90);
+    if (/^none$/i.test(val) || /^n\/a$/i.test(val)) val = '';
+    if (key === 'surface') { d.surface = val; seen++; }
+    else if (key === 'item' || key === 'object') { d.item = val; seen++; }
+    else if (key === 'stain' || key === 'stain_description') { d.stain = val; seen++; }
+    else if (key === 'kind' || key === 'type') { d.kind = val.toLowerCase(); seen++; }
+    else if (key === 'colour' || key === 'color') { d.colour = val; seen++; }
+    else if (key === 'clear') { d.clear = !/^no$/i.test(val); seen++; }
+    else if (key === 'text_on_item' || key === 'text') { d.text = val; }
+  });
+  if (seen < 3) return null;
   if (!d.stain && !d.item) return null;
   return d;
 }
@@ -572,15 +581,17 @@ async function aDescribe(env, img) {
     { messages: [{ role: 'system', content: A_VPROMPT }, { role: 'user', content: ask }], image: img },
     { messages: [{ role: 'system', content: A_VPROMPT }, { role: 'user', content: [{ type: 'text', text: ask }, { type: 'image_url', image_url: { url: img } }] }] },
   ];
+  let lastRaw = '';
   for (let i = 0; i < attempts.length; i++) {
     try {
-      const res = await env.AI.run(A_VMODEL, Object.assign({ max_tokens: 200, temperature: 0 }, attempts[i]));
+      const res = await env.AI.run(A_VMODEL, Object.assign({ max_tokens: 220, temperature: 0 }, attempts[i]));
       const out = (res && (res.response || (res.result && res.result.response) || '')) + '';
+      lastRaw = String(out).replace(/\s+/g, ' ').slice(0, 160);
       const d = aParseDesc(out);
       if (d) return d;
-    } catch (e) { /* try the next input shape */ }
+    } catch (e) { lastRaw = String((e && e.message) || e).slice(0, 160); }
   }
-  return null;
+  return { raw: lastRaw };
 }
 async function aAdvice(env, q, d) {
   const sys = 'انت مساعد محل العمدة للمنظفات في شبين الكوم. العميل بعت صورة، والكاميرا وصفتها لك. اكتب نصيحة تنظيف بالعامية المصرية.\n' +
@@ -664,7 +675,8 @@ export default {
           try {
             if (!env.AI || !env.AI.run) throw new Error('no-ai-binding');
             desc = await aDescribe(env, img);
-            if (!desc) perr = 'no-desc';
+            if (desc && desc.raw !== undefined && !desc.surface && !desc.item) { perr = 'no-desc: ' + desc.raw; desc = null; }
+            if (!desc) perr = perr || 'no-desc';
           } catch (e) { desc = null; perr = String((e && e.message) || e).slice(0, 160); }
           if (!desc || desc.clear === false) {
             return json({ ok: true, reply: 'الصورة مش واضحة عندي. صوّرها تاني في نور أحسن وقريب شوية، أو ابعتها على واتساب وهنساعدك.', handoff: true, items: [], photo: true, err: perr });
