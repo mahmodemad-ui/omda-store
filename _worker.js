@@ -430,6 +430,77 @@ async function bdBuildArchive(env, cat, scope, hash) {
   return { archive };
 }
 
+/* ===== assistant: customer Q&A grounded on the live catalogue ===== */
+const A_MODEL = '@cf/meta/llama-3.1-8b-instruct-fp8-fast';
+const A_TOP = 6, A_HOUR = 10, A_DAY = 40, A_CAP = 300;
+const A_WA = '201149749966';
+const A_STOP = new Set(['عندك','عندكم','فيه','في','من','هل','ايه','سعر','بكام','كام','منتج','منتجات','عايز','عاوز','ممكن','لو','سمحت','يا','باشا','ال','دي','ده','علي','عن','او','و','مع','ب','اللي','هو','هي','مفيش','ابغي','اريد','ازيك','مرحبا','السلام','عليكم','صباح','مساء','الخير']);
+
+function aNorm(s) {
+  return String(s || '')
+    .replace(/[\u064B-\u0652\u0670\u0640]/g, '')
+    .replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/ؤ/g, 'و').replace(/ئ/g, 'ي')
+    .replace(/[٠-٩]/g, function (d) { return String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)); })
+    .toLowerCase()
+    .replace(/[^\u0621-\u064Aa-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ').trim();
+}
+function aTokens(s) {
+  return aNorm(s).split(' ').filter(function (t) { return t.length >= 2 && !A_STOP.has(t); });
+}
+function aMatch(cat, q, limit) {
+  const qt = aTokens(q);
+  if (!qt.length) return [];
+  const scored = [];
+  (cat.products || []).forEach(function (p) {
+    const name = aNorm(p.name), brand = aNorm(p.company || ''), sub = aNorm(p.sub || ''), catn = aNorm(p.category || '');
+    const size = aNorm(p.size || '');
+    let score = 0;
+    qt.forEach(function (t) {
+      const numeric = /^[0-9]+(\.[0-9]+)?$/.test(t);
+      if (name.indexOf(t) >= 0) score += 3;
+      else if (numeric && size.indexOf(t) >= 0) score += 3;
+      else if (brand.indexOf(t) >= 0) score += 2;
+      else if (sub.indexOf(t) >= 0 || catn.indexOf(t) >= 0) score += 1;
+    });
+    if (score >= 3) scored.push([score, p]);
+  });
+  scored.sort(function (a, b) { return b[0] - a[0]; });
+  return scored.slice(0, limit).map(function (x) { return x[1]; });
+}
+function aPrice(p) {
+  if (typeof p.price === 'number' && isFinite(p.price) && p.price > 0) return p.price + ' جنيه';
+  return 'السعر عند الطلب';
+}
+function aLine(p, i) {
+  return (i + 1) + ') ' + p.name + ' | ' + (p.company || 'بدون ماركة') + ' | ' + (p.size || '') + ' | ' + aPrice(p);
+}
+function aPublic(p) {
+  return { id: p.id, name: p.name, price: (typeof p.price === 'number' && p.price > 0) ? p.price : null, unit: p.unit || '', size: p.size || '', brand: p.company || '' };
+}
+function aVisitor(request) {
+  const ip = request.headers.get('cf-connecting-ip') || 'unknown';
+  return 'ip' + String(ip).replace(/[^0-9a-f.:]/gi, '');
+}
+async function aAsk(env, q, hits) {
+  const sys = 'انت مساعد محل العمدة للمنظفات في شبين الكوم. بتتكلم مصري بسيط وقصير: سطرين تلاتة بالكتير، بدون مقدمات ولا اعتذار طويل.\n' +
+    'قواعد لازم تلتزم بيها حرفياً:\n' +
+    '1) جاوب بس من المنتجات اللي في القائمة اللي هتوصلك. ممنوع تذكر أي منتج مش موجود فيها، وممنوع تخترع اسم أو ماركة.\n' +
+    '2) السعر خده من السطر نفسه زي ما هو. لو السطر مكتوب فيه "السعر عند الطلب" قول للعميل السعر عند الطلب.\n' +
+    '3) ممنوع تقول إن فيه كمية أو مخزون أو إن الصنف متوفر بكثرة — مفيش عندك بيانات مخزون.\n' +
+    '4) ممنوع تسجل طلب أو تحسب أجرة توصيل أو تطلب دفع. لو عايز يطلب، قوله يضغط زرار واتساب اللي تحت.\n' +
+    '5) لو مفيش منتج مطابق لسؤاله، قول "مش لاقي الصنف ده عندنا" واقترح يكلمنا على واتساب.\n' +
+    '6) لو سأل عن حاجة مش عن المنتجات (زي التوصيل أو العنوان) قوله يبص على صفحة التوصيل أو يكلمنا على واتساب.';
+  const user = 'المنتجات المتاحة:\n' + hits.map(function (p, i) { return aLine(p, i); }).join('\n') + '\n\nسؤال العميل: ' + q;
+  const res = await env.AI.run(A_MODEL, {
+    messages: [{ role: 'system', content: sys }, { role: 'user', content: user }],
+    max_tokens: 220,
+    temperature: 0.25,
+  });
+  const txt = (res && (res.response || (res.result && res.result.response) || '')) + '';
+  return String(txt).trim().slice(0, 600);
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -452,6 +523,47 @@ export default {
       if (path === '/api/products' && method === 'GET') {
         const cat = await getCatalog(env, request);
         return json(cat, 200, { 'cache-control': 'public, max-age=10' });
+      }
+
+      if (path === '/api/assist' && method === 'POST') {
+        const body = await request.json().catch(() => ({}));
+        const q = String(body.q || '').slice(0, 300).trim();
+        if (!q) return json({ ok: false, error: 'اكتب سؤالك الأول' }, 400);
+        const vid = aVisitor(request);
+        const day = new Date().toISOString().slice(0, 10);
+        const hour = new Date().toISOString().slice(0, 13);
+        const vkey = 'a:v:' + vid;
+        let v = { h: hour, hn: 0, d: day, dn: 0 };
+        try { const raw = await env.OMDA.get(vkey); if (raw) { const t = JSON.parse(raw); if (t && typeof t === 'object') v = t; } } catch (e) { /* fresh */ }
+        if (v.d !== day) { v.d = day; v.dn = 0; }
+        if (v.h !== hour) { v.h = hour; v.hn = 0; }
+        const bumpVisitor = async () => { v.hn = (v.hn || 0) + 1; v.dn = (v.dn || 0) + 1; try { await env.OMDA.put(vkey, JSON.stringify(v), { expirationTtl: 86400 }); } catch (e) { /* ignore */ } };
+        if (v.hn >= A_HOUR) return json({ ok: true, reply: 'استنى شوية كده، جرّب تاني بعد ساعة أو كلمنا على واتساب.', handoff: true, items: [], limited: 'hour' });
+        if (v.dn >= A_DAY) return json({ ok: true, reply: 'وصلت لحد الأسئلة النهاردة. كلمنا على واتساب وأهلاً بيك في أي وقت.', handoff: true, items: [], limited: 'day' });
+        const cat = await getCatalog(env, request);
+        const hits = aMatch(cat, q, A_TOP);
+        if (!hits.length) {
+          await bumpVisitor();
+          return json({ ok: true, reply: 'مش لاقي الصنف ده عندنا، اكتب لنا على واتساب وهنسأل عليه في المحل.', handoff: true, items: [] });
+        }
+        const ckey = 'a:cap:' + day;
+        let cap = 0;
+        try { cap = Number((await env.OMDA.get(ckey)) || 0); } catch (e) { cap = 0; }
+        if (cap >= A_CAP) {
+          await bumpVisitor();
+          return json({ ok: true, reply: 'المساعد مشغول دلوقتي. كلمنا على واتساب ونرد عليك بسرعة.', handoff: true, items: hits.map(aPublic) });
+        }
+        try { await env.OMDA.put(ckey, String(cap + 1), { expirationTtl: 172800 }); } catch (e) { /* ignore */ }
+        await bumpVisitor();
+        let reply = '';
+        try {
+          if (!env.AI || !env.AI.run) throw new Error('no-ai-binding');
+          reply = await aAsk(env, q, hits);
+        } catch (e) { reply = ''; }
+        if (!reply) {
+          return json({ ok: true, reply: 'مش قادر أرد دلوقتي. كلمنا على واتساب ونقولك السعر والمقاس بالظبط.', handoff: true, items: hits.map(aPublic) });
+        }
+        return json({ ok: true, reply: reply, handoff: false, items: hits.map(aPublic) });
       }
 
       if (path === '/api/announcement' && method === 'GET') {
