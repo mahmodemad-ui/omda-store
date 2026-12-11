@@ -30,7 +30,8 @@
     + '.aif button{background:#0EA5E9;color:#fff;border:0;border-radius:11px;padding:0 14px;font-weight:700;cursor:pointer}'
     + '.aif button:disabled{opacity:.55}'
     + '.aif .cam{background:#eef6fb;color:#0EA5E9;padding:0 11px;font-size:17px}'
-    + '.aib img{max-width:100%;border-radius:10px;display:block;margin-top:4px}';
+    + '.aib img{max-width:100%;border-radius:10px;display:block;margin-top:4px}'
+    + '.ainote{padding:8px 11px 0;font-size:11px;line-height:1.55;color:#64748b;background:#fff;text-align:center;border-top:1px solid #e6eef4}';
   var st = document.createElement('style'); st.textContent = css; document.head.appendChild(st);
 
   var btn = document.createElement('button');
@@ -41,6 +42,7 @@
   panel.id = 'aiPanel';
   panel.innerHTML = '<div class="aih"><b>مساعد المحل</b><button type="button" aria-label="قفل">×</button></div>'
     + '<div class="aims" id="aiMsgs"></div>'
+    + '<div class="ainote">ابعت صورة البقعة بس، من غير وشوش ولا مستندات.<br>الصور بتتعالج عند Cloudflare AI.</div>'
     + '<div class="aif"><button class="cam" id="aiCam" type="button" aria-label="ابعت صورة">📷</button><input id="aiIn" type="text" placeholder="مثال: عندك كلوركس؟" autocomplete="off"><button id="aiSend" type="button">ابعت</button></div>'
     + '<input id="aiFile" type="file" accept="image/*" capture="environment" hidden>';
 
