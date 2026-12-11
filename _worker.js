@@ -561,7 +561,11 @@ function aParseDesc(out) {
     if (key === 'surface') { d.surface = val; seen++; }
     else if (key === 'item' || key === 'object') { d.item = val; seen++; }
     else if (key === 'stain' || key === 'stain_description') { d.stain = val; seen++; }
-    else if (key === 'kind' || key === 'type') { d.kind = val.toLowerCase(); seen++; }
+    else if (key === 'kind' || key === 'type') {
+      const kk = val.toLowerCase();
+      d.kind = /^(grease|oil|ink|rust|food|coffee|tea|blood|mud|dust|soap|water|unknown)$/.test(kk) ? kk : 'unknown';
+      seen++;
+    }
     else if (key === 'colour' || key === 'color') { d.colour = val; seen++; }
     else if (key === 'clear') { d.clear = !/^no$/i.test(val); seen++; }
     else if (key === 'text_on_item' || key === 'text') { d.text = val; }
@@ -616,10 +620,14 @@ function aSurfaceClass(s) {
   if (A_DRY.test(t)) return 'dry';
   return 'wet';
 }
+function aSentences(s, n) {
+  const parts = String(s || '').match(/[^.؟?!]+[.؟?!]*/g) || [];
+  return parts.slice(0, n).join(' ').trim();
+}
 async function aAdvice(env, q, d) {
   const cls = aSurfaceClass(d.surface);
   const sys = 'انت مساعد محل العمدة للمنظفات في شبين الكوم. بتكلم العميل مباشرة بالعامية المصرية، كلام بسيط زي واحد بيقول لواحد تاني.\n' +
-    'اكتب جملتين أو تلاتة قصار بس. من غير مقدمات ولا ترقيم ولا رموز ولا عناوين.\n' +
+    'اكتب جملتين قصار بس (مش أكتر). من غير مقدمات ولا ترقيم ولا رموز ولا عناوين.\n' +
     'قواعد لازم تلتزم بيها:\n' +
     '- ممنوع أي سعر أو ماركة أو اسم منتج.\n' +
     '- ممنوع أي كلام عن الصورة أو عن الوصف أو عن الكاميرا.\n' +
@@ -637,12 +645,12 @@ async function aAdvice(env, q, d) {
   const msgs = [{ role: 'system', content: sys }, { role: 'user', content: user }];
   try {
     const res = await env.AI.run(A_ADV, { messages: msgs, max_tokens: 220, temperature: 0.3 });
-    const txt = aCleanOut(aOutOf(res), 400);
+    const txt = aSentences(aCleanOut(aOutOf(res), 400), 3);
     if (txt) return txt;
   } catch (e) { /* fall through to the small model */ }
   try {
     const res2 = await env.AI.run(A_MODEL, { messages: msgs, max_tokens: 200, temperature: 0.25 });
-    return aCleanOut(aOutOf(res2), 400);
+    return aSentences(aCleanOut(aOutOf(res2), 400), 3);
   } catch (e) { return ''; }
 }
 
@@ -1407,12 +1415,6 @@ export default {
             hashBefore: before, hashAfter: after, expected: backup.hash || '',
             identical: !!backup.hash && after === backup.hash,
           });
-        }
-
-        if (path === '/api/admin/ai-agree' && method === 'POST') {
-          const out = {};
-          try { out.adv = await env.AI.run(A_ADV, { prompt: 'agree' }); } catch (e) { out.advErr = String((e && e.message) || e).slice(0, 200); }
-          return json({ ok: true, out: out });
         }
 
         if (path === '/api/admin/code' && method === 'POST') {
