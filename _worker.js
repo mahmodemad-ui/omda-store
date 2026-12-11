@@ -624,6 +624,32 @@ function aSentences(s, n) {
   const parts = String(s || '').match(/[^.؟?!]+[.؟?!]*/g) || [];
   return parts.slice(0, n).join(' ').trim();
 }
+const A_WORDS = {
+  cardboard: 'كرتون', carton: 'كرتون', paper: 'ورق', wood: 'خشب', wooden: 'خشب', timber: 'خشب',
+  metal: 'معدن', steel: 'حديد', iron: 'حديد', rust: 'صدأ', glass: 'ازاز', plastic: 'بلاستيك',
+  ceramic: 'سيراميك', tile: 'سيراميك', porcelain: 'بورسلين', marble: 'رخام', concrete: 'خرسانة',
+  cotton: 'قطن', shirt: 'قميص', tshirt: 'تيشيرت', jeans: 'جينز', denim: 'جينز', wool: 'صوف',
+  silk: 'حرير', leather: 'جلد', shoe: 'جزمة', sofa: 'كنبة', upholstery: 'قماش تنجيد',
+  carpet: 'سجاد', rug: 'سجادة', curtain: 'ستارة', towel: 'فوطة', sheet: 'ملاءة', fabric: 'قماش',
+  dish: 'طبق', plate: 'طبق', cup: 'كوباية', pan: 'حلة', pot: 'حلة', sink: 'حوض', stove: 'بوتاجاز',
+  hand: 'إيد', hands: 'إيد', wall: 'حيطة', floor: 'أرضية', counter: 'رخامة', table: 'ترابيزة',
+  grease: 'دهون', oily: 'دهني', oil: 'زيت', ink: 'حبر', coffee: 'قهوة', tea: 'شاي', food: 'أكل',
+  blood: 'دم', mud: 'طين', dust: 'تراب', soap: 'صابون', water: 'ميه', stain: 'بقعة', dirt: 'وسخ',
+  brown: 'بني', black: 'أسود', red: 'أحمر', yellow: 'أصفر', green: 'أخضر', blue: 'أزرق',
+  white: 'أبيض', grey: 'رمادي', gray: 'رمادي', dark: 'غامق', light: 'فاتح', old: 'قديم',
+  liquid: 'سايل', spot: 'بقعة', spots: 'بقع', patch: 'بقعة', patches: 'بقع', small: 'صغيرة',
+  large: 'كبيرة', unknown: 'مش معروف', none: '', the: '', a: '', an: '', and: '', on: '', in: '', of: '', with: '',
+};
+function aArText(s) {
+  const toks = String(s || '').toLowerCase().split(/[^a-z\u0621-\u064Aa-z0-9]+/).filter(Boolean);
+  const out = [];
+  toks.forEach(function (t) {
+    if (/^[0-9]+$/.test(t)) return;
+    if (/[\u0621-\u064A]/.test(t)) { out.push(t); return; }
+    if (A_WORDS[t] !== undefined) { if (A_WORDS[t]) out.push(A_WORDS[t]); return; }
+  });
+  return out.join(' ').trim();
+}
 async function aAdvice(env, q, d) {
   const cls = aSurfaceClass(d.surface);
   const sys = 'انت مساعد محل العمدة للمنظفات في شبين الكوم. بتكلم العميل مباشرة بالعامية المصرية، كلام بسيط زي واحد بيقول لواحد تاني.\n' +
@@ -634,13 +660,10 @@ async function aAdvice(env, q, d) {
     '- ممنوع تخلط مواد كيميائية مع بعض، ولو الخلط خطر نبه إنه خطر.\n' +
     '- لو السطح حساس (حرير، صوف، جلد، رخام، خشب مطلي، قماش غامق) قول يجرّب في حتة مخفية الأول.\n' +
     (cls === 'dry' ? '- السطح ده ما يتحملش الميه. ممنوع تماماً تقول اغسلها أو انقعها أو تستخدم ميه كتير. النصيحة تكون تنضيف جاف بس (قفشة أو قماشة ناشفة أو فرشاة ناعمة).\n' : '') +
+    'ممنوع تكتب أي كلمة مش عربي.\n' +
     'شكل الرد: «البقعة دي دهنية. حط عليها شوية صابون سائل وسيبها ربع ساعة، وبعدين اغسلها بميه دافية. لو القماش غامق جرّبها في حتة مخفية الأول.»';
-  const user = 'معلومات الصورة:\n' +
-    '- السطح: ' + (d.surface || 'مش معروف') + '\n' +
-    '- الحاجة: ' + (d.item || 'مش معروفة') + '\n' +
-    '- شكل البقعة: ' + (d.stain || 'مفيش بقعة باينة') + '\n' +
-    '- نوع البقعة: ' + (d.kind || 'unknown') + '\n' +
-    '- لون البقعة: ' + (d.colour || 'مش معروف') + '\n\n' +
+  const user = 'السطح: ' + (aArText(d.surface) || 'مش معروف') + '\n' +
+    'نوع البقعة: ' + (aArText(d.kind) || 'مش معروف') + '\n\n' +
     'سؤال العميل: ' + (q || 'إزاي أنضف البقعة دي؟');
   const msgs = [{ role: 'system', content: sys }, { role: 'user', content: user }];
   try {
