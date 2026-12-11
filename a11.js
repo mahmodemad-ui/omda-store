@@ -28,7 +28,9 @@
     + '.aif{display:flex;gap:7px;padding:9px;border-top:1px solid #e6eef4;background:#fff}'
     + '.aif input{flex:1;border:1px solid #d7e5ef;border-radius:11px;padding:10px 12px;font-size:14px;outline:none}'
     + '.aif button{background:#0EA5E9;color:#fff;border:0;border-radius:11px;padding:0 14px;font-weight:700;cursor:pointer}'
-    + '.aif button:disabled{opacity:.55}';
+    + '.aif button:disabled{opacity:.55}'
+    + '.aif .cam{background:#eef6fb;color:#0EA5E9;padding:0 11px;font-size:17px}'
+    + '.aib img{max-width:100%;border-radius:10px;display:block;margin-top:4px}';
   var st = document.createElement('style'); st.textContent = css; document.head.appendChild(st);
 
   var btn = document.createElement('button');
@@ -39,7 +41,8 @@
   panel.id = 'aiPanel';
   panel.innerHTML = '<div class="aih"><b>مساعد المحل</b><button type="button" aria-label="قفل">×</button></div>'
     + '<div class="aims" id="aiMsgs"></div>'
-    + '<div class="aif"><input id="aiIn" type="text" placeholder="مثال: عندك كلوركس؟" autocomplete="off"><button id="aiSend" type="button">ابعت</button></div>';
+    + '<div class="aif"><button class="cam" id="aiCam" type="button" aria-label="ابعت صورة">📷</button><input id="aiIn" type="text" placeholder="مثال: عندك كلوركس؟" autocomplete="off"><button id="aiSend" type="button">ابعت</button></div>'
+    + '<input id="aiFile" type="file" accept="image/*" capture="environment" hidden>';
 
   document.body.appendChild(btn);
   document.body.appendChild(panel);
@@ -75,14 +78,16 @@
     msgs.scrollTop = msgs.scrollHeight;
   }
 
-  function ask() {
+  function ask(photo) {
     var q = (input.value || '').trim();
-    if (!q || busy) return;
-    bubble(q, 'u');
+    if ((!q && !photo) || busy) return;
+    var mine = bubble(photo ? (q || 'بص على الصورة دي، أعمل إيه؟') : q, 'u');
+    if (photo) { var im = document.createElement('img'); im.src = photo; mine.appendChild(im); }
     input.value = '';
     busy = true; send.disabled = true;
-    var wait = bubble('بيفكر...', 's');
-    fetch('/api/assist', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ q: q }) })
+    var wait = bubble(photo ? 'ببص على الصورة...' : 'بيفكر...', 's');
+    var payload = photo ? { q: q, img: photo } : { q: q };
+    fetch('/api/assist', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) })
       .then(function (r) { return r.json(); })
       .then(function (d) {
         wait.remove();
@@ -108,6 +113,37 @@
     }
   });
   panel.querySelector('.aih button').addEventListener('click', function () { panel.classList.remove('on'); });
-  send.addEventListener('click', ask);
-  input.addEventListener('keydown', function (e) { if (e.key === 'Enter') ask(); });
+  send.addEventListener('click', function () { ask(null); });
+  input.addEventListener('keydown', function (e) { if (e.key === 'Enter') ask(null); });
+
+  /* صورة: بنصغرها لـ1024px قبل ما تتبعت */
+  var cam = panel.querySelector('#aiCam');
+  var file = panel.querySelector('#aiFile');
+  function shrinkTo(f, cb) {
+    var url = URL.createObjectURL(f);
+    var im = new Image();
+    im.onload = function () {
+      var mx = 1024;
+      var w = im.naturalWidth, h = im.naturalHeight;
+      var sc = Math.min(1, mx / Math.max(w, h));
+      var c = document.createElement('canvas');
+      c.width = Math.round(w * sc); c.height = Math.round(h * sc);
+      c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      cb(c.toDataURL('image/jpeg', 0.82));
+    };
+    im.onerror = function () { URL.revokeObjectURL(url); cb(''); };
+    im.src = url;
+  }
+  cam.addEventListener('click', function () { file.value = ''; file.click(); });
+  file.addEventListener('change', function () {
+    var f = file.files && file.files[0];
+    if (!f) return;
+    busy = true; send.disabled = true;
+    shrinkTo(f, function (data) {
+      busy = false; send.disabled = false;
+      if (!data) { bubble('مش قادر أقرا الصورة دي، جرّب صورة تانية.', 'b'); return; }
+      ask(data);
+    });
+  });
 })();
