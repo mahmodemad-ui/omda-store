@@ -1443,10 +1443,11 @@ export default {
         }
 
         if (path === '/api/admin/trash' && method === 'GET') {
+          const want = Math.max(1, Math.min(400, Number(url.searchParams.get('limit')) || 20));
           let list = { keys: [] };
-          try { list = await env.OMDA.list({ prefix: 'trash:', limit: 30 }); } catch (e) { list = { keys: [] }; }
+          try { list = await env.OMDA.list({ prefix: 'trash:', limit: Math.min(1000, want + 50) }); } catch (e) { list = { keys: [] }; }
           const out = [];
-          for (const k of (list.keys || []).slice(0, 20)) {
+          for (const k of (list.keys || []).slice(0, want)) {
             const id = String(k.name || '').slice(6);
             const raw = await env.OMDA.get(k.name);
             if (!raw) continue;
