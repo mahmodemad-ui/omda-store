@@ -2,11 +2,11 @@
 (function () {
   var WA = '201149749966';
   var css = ''
-    + '#aiBtn{position:fixed;bottom:86px;inset-inline-end:14px;z-index:9000;display:flex;align-items:center;gap:6px;'
+    + '#aiBtn{position:fixed;bottom:86px;inset-inline-end:14px;z-index:65;display:flex;align-items:center;gap:6px;'
     + 'background:#0EA5E9;color:#fff;border:0;border-radius:999px;padding:11px 15px;font:700 14px/1 system-ui,sans-serif;'
     + 'box-shadow:0 8px 22px rgba(14,165,233,.38);cursor:pointer}'
     + '#aiBtn svg{width:17px;height:17px}'
-    + '#aiPanel{position:fixed;bottom:86px;inset-inline-end:10px;z-index:9001;width:min(360px,calc(100vw - 20px));'
+    + '#aiPanel{position:fixed;bottom:86px;inset-inline-end:10px;z-index:69;width:min(360px,calc(100vw - 20px));'
     + 'height:min(460px,62vh);background:#fff;border-radius:18px;box-shadow:0 18px 50px rgba(2,32,50,.28);'
     + 'display:none;flex-direction:column;overflow:hidden;font-family:system-ui,-apple-system,Tahoma,Arial,sans-serif}'
     + '#aiPanel.on{display:flex}'
