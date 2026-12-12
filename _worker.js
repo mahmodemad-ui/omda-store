@@ -698,6 +698,10 @@ function aVoiceDraft(text) {
     const pm2 = s.match(/(?:بسعره|بسعر|سعره|سعر|بـ|ب)\s*(\d+(?:[.,]\d+)?)/);
     if (pm2) price = Number(String(pm2[1]).replace(',', '.'));
   }
+  if (price === null) {
+    const any = s.match(/(?:^|\s)(\d{1,5}(?:[.,]\d{1,2})?)(?:\s|$)/);
+    if (any) price = Number(String(any[1]).replace(',', '.'));
+  }
 
   let size = '';
   const sm = s.match(/(\d+(?:[.,]\d+)?)\s*(لتر|لترات|ملي|مل|كيلو|كجم|كيلوجرام|جرام|جم|جرامات)/);
@@ -1520,7 +1524,7 @@ export default {
           for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
           let text = '';
           try {
-            const r = await env.AI.run('@cf/openai/whisper', { audio: bytes });
+            const r = await env.AI.run('@cf/openai/whisper-large-v3-turbo', { audio: bytes });
             text = String((r && (r.text || (r.result && r.result.text))) || '').trim();
           } catch (e) {
             return json({ ok: false, error: 'مش قادر أسمع التسجيل: ' + String((e && e.message) || e).slice(0, 140) }, 500);
