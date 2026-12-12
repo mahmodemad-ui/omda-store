@@ -43,13 +43,13 @@ function showCart() {
     minOk = !feeOn || dMin <= 0 || sum >= dMin;
     h += '<div class="cart-f"><div class="tot"><span>الإجمالي</span><b>' + num(sum + dFee) + ' جنيه</b></div>' +
       (feeOn ? '<div class="tot" style="font-size:12.5px;color:var(--ink2);margin-bottom:6px"><span>منهم توصيل</span><b style="font-weight:700">' + num(dFee) + ' جنيه</b></div>' : '') +
-      '<p class="hint">' + (ask ? 'في أصناف بسعر عند الطلب، هيتحدد معاك على واتساب. ' : '') +
+      '<p class="hint">' + 'الدفع كاش أو انستاباي عند الاستلام. ' + (ask ? 'في أصناف بسعر عند الطلب، هيتحدد معاك على واتساب. ' : '') +
         (feeOn ? (DELIV.note ? esc(DELIV.note) + ' ' : '') + (minOk ? '' : ('أقل قيمة للطلب ' + num(dMin) + ' جنيه.')) : ('الاستلام من المحل: ' + esc((DATA.shop && DATA.shop.address) || '') + '.') ) + '</p>' +
       '<input id="cname" type="text" placeholder="اسمك (اختياري)">' +
       '<textarea id="cnote" rows="2" placeholder="ملاحظات (اختياري)"></textarea>' +
       '<button class="send" id="send"><svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2Zm5.3 14c-.2.6-1.3 1.2-1.8 1.2-.5.1-1 .1-1.7-.1-1-.3-2.4-1-3.7-2.3-1.5-1.5-2.2-2.7-2.5-3.6-.2-.7-.1-1.3.1-1.7.2-.4.9-1.3 1.3-1.3h.6c.2 0 .4.1.6.5l.7 1.6c.1.2 0 .4-.1.6l-.4.5c-.1.2-.2.3 0 .6.3.5.8 1.1 1.3 1.5.5.4 1 .7 1.4.8.2.1.4 0 .5-.1l.6-.7c.2-.2.3-.2.5-.1l1.6.8c.3.1.4.2.4.4 0 .2 0 .9-.1 1.1Z"/></svg>ابعت الطلب على واتساب</button>' +
       '<div class="footnote">' + (feeOn ? ('توصيل متاح • أقل طلب ' + num(dMin) + ' جنيه') :
-        ('استلام من المحل فقط • مفيش توصيل' + ((DATA.shop && DATA.shop.maps) ? ' • <a href="' + esc(DATA.shop.maps) + '" target="_blank" rel="noopener">افتح الموقع على الخريطة</a>' : ''))) + '</div></div>';
+        ('استلام من المحل فقط • مفيش توصيل • الدفع كاش أو انستاباي' + ((DATA.shop && DATA.shop.maps) ? ' • <a href="' + esc(DATA.shop.maps) + '" target="_blank" rel="noopener">افتح الموقع على الخريطة</a>' : ''))) + '</div></div>';
   }
   $('cartBody').innerHTML = h;
   const c1 = $('cClose'); if (c1) c1.onclick = hideCart;
