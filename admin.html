@@ -134,13 +134,19 @@ dialog{position:fixed;inset:0;margin:auto}
     <button data-tab="cats">الأقسام</button>
     <button data-tab="brands">الشركات</button>
     <button data-tab="stock">المخزون <span id="stockCount"></span></button>
+    <button data-tab="orders">الطلبات <span id="ordCount"></span></button>
     <button data-tab="ann">الإعلان</button>
     <button data-tab="deliv">التوصيل</button>
     <button data-tab="import">استيراد</button>
     <button data-tab="data">البيانات</button>
   </div>
   <section id="tab-products">
-    <div class="row" style="margin-bottom:10px"><button class="mint" id="addBtn">+ منتج جديد</button></div>
+    <div class="row" style="margin-bottom:10px"><button class="mint" id="addBtn">+ منتج جديد</button><button id="voiceBtn" style="flex:0 0 auto;background:#0EA5E9;color:#fff">🎤 إضافة بالصوت</button></div>
+    <div id="voiceMsg" class="msg"></div>
+    <div id="voiceRec" hidden style="background:#FFF1F1;border:1px solid #F5C2C2;border-radius:12px;padding:10px;margin-bottom:10px;align-items:center;gap:10px">
+      <b style="color:#C0392B">● جاري التسجيل</b> <span id="voiceTime" class="muted">0 ثانية</span>
+      <button id="voiceStop" style="flex:0 0 auto;background:#C0392B;color:#fff;margin-top:8px">وقّف وحوّل لكلام</button>
+    </div>
     <input id="q" type="text" placeholder="ابحث باسم المنتج..." style="margin-bottom:10px">
     <label class="pickrow"><input type="checkbox" id="pickAllP"> تحديد الكل</label>
     <div class="card" id="plist"></div>
@@ -229,6 +235,13 @@ dialog{position:fixed;inset:0;margin:auto}
       <div id="annMsg" class="msg"></div>
       <p class="muted" style="margin:12px 0 0">الإعلان بيظهر فوق المتجر تحت اسم المحل، وبيختفي لوحده بعد التاريخ اللي تحطه.</p>
     </div>
+  </section>
+  <section id="tab-orders" hidden>
+    <div class="row" style="margin-bottom:10px">
+      <button id="ordRefresh" style="flex:0 0 auto">تحديث</button>
+      <span class="muted" id="ordSum" style="align-self:center"></span>
+    </div>
+    <div id="ordList"></div>
   </section>
   <section id="tab-data" hidden>
     <div class="card">
@@ -1035,10 +1048,12 @@ document.querySelectorAll('.tabs button').forEach((b) => {
     $('tab-import').hidden = t !== 'import';
     $('tab-deliv').hidden = t !== 'deliv';
     $('tab-data').hidden = t !== 'data';
+    $('tab-orders').hidden = t !== 'orders';
     if (t === 'deliv') loadDeliv();
     if (t === 'stock') renderStock();
     if (t === 'cats') renderCats();
     if (t === 'brands') renderBrands();
+    if (t === 'orders') loadOrders();
   };
 });
 
@@ -1447,6 +1462,92 @@ document.querySelectorAll('.tabs button').forEach((b) => {
     $('tab-data').hidden = true;
   };
 });
+
+/* ===== إضافة بالصوت ===== */
+let vRec = null, vChunks = [], vTicker = null, vStart = 0;
+function vMsg(t, bad) { const el = $('voiceMsg'); if (!el) return; el.textContent = t || ''; el.className = 'msg' + (bad ? ' bad' : ''); }
+$('voiceBtn').onclick = async () => {
+  if (vRec && vRec.state === 'recording') return;
+  if (!navigator.mediaDevices || !window.MediaRecorder) { vMsg('المتصفح ده مش بيسجل صوت. جرّب كروم على أندرويد.', 1); return; }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    vChunks = [];
+    vRec = new MediaRecorder(stream, MediaRecorder.isTypeSupported('audio/webm') ? { mimeType: 'audio/webm' } : undefined);
+    vRec.ondataavailable = (e) => { if (e.data && e.data.size) vChunks.push(e.data); };
+    vRec.onstop = async () => {
+      stream.getTracks().forEach((t) => t.stop());
+      clearInterval(vTicker);
+      $('voiceRec').hidden = true;
+      const blob = new Blob(vChunks, { type: (vRec && vRec.mimeType) || 'audio/webm' });
+      if (blob.size < 1200) { vMsg('التسجيل قصير أوي — جرّب تاني.', 1); return; }
+      vMsg('بسمع التسجيل…');
+      const b64 = await new Promise((res) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1] || ''); fr.readAsDataURL(blob); });
+      try {
+        const r = await api('/api/admin/transcribe', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ audio: b64 }) });
+        if (!r || !r.ok) { vMsg((r && r.error) || 'مش قادر أسمع التسجيل', 1); return; }
+        vMsg('سمعت: ' + (r.text || ''));
+        applyVoiceDraft(r.draft || {});
+      } catch (e) { vMsg(e.message || 'مش قادر أسمع التسجيل', 1); }
+    };
+    vRec.start();
+    vStart = Date.now();
+    $('voiceRec').hidden = false;
+    vMsg('');
+    vTicker = setInterval(() => { const s = Math.round((Date.now() - vStart) / 1000); const el = $('voiceTime'); if (el) el.textContent = s + ' ثانية'; if (s >= 30 && vRec && vRec.state === 'recording') vRec.stop(); }, 500);
+  } catch (e) { vMsg('محتاج تسمح للمتصفح يستخدم الميكروفون، وبعدها اضغط تاني.', 1); }
+};
+$('voiceStop').onclick = () => { if (vRec && vRec.state === 'recording') vRec.stop(); };
+
+function applyVoiceDraft(d) {
+  openForm(null);
+  if (d.name) $('f_name').value = d.name;
+  if (d.size) $('f_size').value = d.size;
+  if (typeof d.price === 'number' && d.price > 0) { $('f_ask').checked = false; $('f_price').disabled = false; $('f_price').value = d.price; }
+  if (d.unit) { try { $('f_unit').value = d.unit; } catch (e) {} }
+  if (d.category) { try { if (mainNames().indexOf(d.category) >= 0) { $('f_cat').value = d.category; fillSubs(''); } } catch (e) {} }
+  const m = $('formMsg');
+  if (m) { m.textContent = 'دي مسودة من كلامك — راجع الاسم والسعر والحجم، وبعدين احفظ.'; m.className = 'msg'; }
+}
+
+/* ===== الطلبات ===== */
+const ORD_STATUS = ['جديد', 'مؤكد', 'جاهز للاستلام', 'تم التسليم', 'ملغي'];
+async function loadOrders() {
+  const box = $('ordList');
+  if (!box) return;
+  box.innerHTML = '<div class="card"><span class="muted">بجيب الطلبات…</span></div>';
+  try {
+    const r = await api('/api/admin/orders?limit=100');
+    const list = (r && r.orders) || [];
+    $('ordCount').textContent = list.length ? String(list.length) : '';
+    $('ordSum').textContent = list.length ? (list.length + ' طلب') : 'مفيش طلبات لسه';
+    if (!list.length) { box.innerHTML = '<div class="card"><b>مفيش طلبات لسه</b><p class="muted" style="margin:6px 0 0">لما عميل يبعت طلب من المتجر هيظهر هنا.</p></div>'; return; }
+    box.innerHTML = list.map((o) => {
+      const items = (o.items || []).map((l) => '<div style="display:flex;justify-content:space-between;gap:8px;font-size:13px"><span>' + esc(l.name) + (l.unit ? ' (' + esc(l.unit) + ')' : '') + ' × ' + l.qty + '</span><b>' + (typeof l.line === 'number' ? money(l.line) : 'عند الطلب') + '</b></div>').join('');
+      const st = ORD_STATUS.indexOf(o.status) < 0 ? ORD_STATUS[0] : o.status;
+      const opts = ORD_STATUS.map((s) => '<option' + (s === st ? ' selected' : '') + '>' + s + '</option>').join('');
+      return '<div class="card" style="margin-bottom:10px">' +
+        '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><b>' + esc(o.no || '') + '</b><span class="muted">' + esc(String(o.ts || '').slice(0, 16).replace('T', ' ')) + '</span></div>' +
+        '<div class="muted" style="margin:4px 0 8px">' + esc((o.customer && o.customer.name) || 'من غير اسم') + '</div>' +
+        items +
+        '<div style="display:flex;justify-content:space-between;margin-top:8px"><span>الإجمالي</span><b>' + money(o.total || 0) + (o.hasUnpriced ? ' + أصناف بسعر عند الطلب' : '') + '</b></div>' +
+        ((o.customer && o.customer.notes) ? '<div class="muted" style="margin-top:6px">ملاحظات: ' + esc(o.customer.notes) + '</div>' : '') +
+        '<div class="row" style="margin-top:10px"><select data-ost="' + esc(o.no || '') + '">' + opts + '</select></div>' +
+        '</div>';
+    }).join('');
+    box.querySelectorAll('select[data-ost]').forEach((sel) => {
+      sel.onchange = async () => {
+        const no = sel.getAttribute('data-ost');
+        const status = sel.value;
+        sel.disabled = true;
+        try { await api('/api/admin/order', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ no: no, status: status }) }); await loadOrders(); }
+        catch (e) { alert(e.message || 'مش قادر أغير الحالة'); sel.disabled = false; }
+      };
+    });
+  } catch (e) {
+    box.innerHTML = '<div class="card"><b>مش قادر أجيب الطلبات</b><p class="muted">' + esc(e.message || '') + '</p></div>';
+  }
+}
+$('ordRefresh').onclick = loadOrders;
 
 </script>
 </body>

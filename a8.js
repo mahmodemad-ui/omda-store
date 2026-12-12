@@ -30,6 +30,7 @@ async function order() {
   const name = ($('cname') || {}).value || '', note = ($('cnote') || {}).value || '';
   if (name.trim()) t += '\nالاسم: ' + name.trim();
   if (note.trim()) t += '\nملاحظات: ' + note.trim();
+  t += '\nالدفع: كاش أو انستاباي';
   t += feeOn ? '\n(توصيل)' : '\n(استلام من المحل)';
   const btn = $('send'); const lb = btn.textContent; btn.disabled = true; btn.textContent = 'جاري تسجيل الطلب...';
   let no = '';
