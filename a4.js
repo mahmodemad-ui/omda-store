@@ -15,7 +15,7 @@ function renderHome() {
         '<a class="btn" href="' + wa('السلام عليكم، بدور على صنف مش لاقيه في المتجر') + '" target="_blank" rel="noopener">كلّمنا على واتساب</a></div>';
     }
     $('view').innerHTML = sh;
-    observeImages();
+    observeImages(); observeReveal();
     return;
   }
   const brands = (DATA.brands || []).slice().sort((a, b) => (b.count || 0) - (a.count || 0));
