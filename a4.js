@@ -4,6 +4,15 @@ const SLIDES = () => [
   { t: 'مش لاقي صنف؟', s: 'كلّمنا على واتساب ونشوفهولك', cta: 'كلّمنا دلوقتي', act: 'wa' }
 ];
 function renderHome() {
+  if (!(DATA.products || []).length) {
+    $('view').innerHTML = '<section class="hero"><div class="slide"><h2>المتجر بيتجهز</h2>' +
+      '<p>بنضيف المنتجات والأسعار دلوقتي. لو محتاج حاجة النهاردة، كلمنا على واتساب وهنجهزهالك.</p>' +
+      '<button class="cta" data-hero="wa">كلّمنا على واتساب</button></div></section>' +
+      '<div class="empty"><div class="ic">🧴</div><b>لسه مفيش منتجات معروضة</b><p>أول ما نضيف الأصناف هتلاقيها هنا بالأسعار.</p>' +
+      '<a class="btn" href="' + wa('السلام عليكم، عايز أعرف المتجر فاتح امتى') + '" target="_blank" rel="noopener">كلّمنا على واتساب</a></div>';
+    wireHero();
+    return;
+  }
   const qq = norm(term.trim());
   if (qq) {
     const list = DATA.products.filter((p) => norm(p.name + ' ' + (p.company || '') + ' ' + (p.category || '')).includes(qq));
