@@ -650,38 +650,18 @@ function aArText(s) {
   });
   return out.join(' ').trim();
 }
-const A_MIXV = /(اخلط|أخلط|نخلط|تخلط|خلطهم|اخلطهم|أضيف|اضيف|احط مع|أحط مع)/;
-const A_BLEACH = /(كلور|كلوركس|bleach|مبيض)/;
-const A_HAZ_REPLY = 'الحالة دي مش هديك فيها خطوات هنا. لو فيه بخار كتير أو دخل عين أو جلد حد، اغسل بميه جاري كتير واتصل بالطوارئ 123 أو روح أقرب مستشفى. كلمنا على واتساب حالاً وهنساعدك.';
-const A_MIX_REPLY = 'ممنوع تماماً نخلط الكلور مع أي منظف تاني، ولا مع أحماض ولا أمونيا. الخلط بيطلع غازات سامة وممكن تأذي أي حد في المكان. استخدم كل منتج لوحده واقرا التعليمات على العبوة.';
-function aHazardKind(q) {
-  const t = String(q || '');
-  if (/(بخار|غازات|ريحة\s*خانقة|ريحه\s*خانق|مخنوق|بيخنق)/.test(t)) return 'fumes';
-  if (/(دخل|راح|نزل|وقع|اتنثر|اترش|رُش|رش).{0,14}(عين|عيني|عينه|عينى|جلد|جلدي|جلده|وش|وشي|وشه|فم|بؤ|نفس)/.test(t)) return 'body';
-  if (/(على|في)\s*(ايدي|إيدي|ايديا|جسمي|جسمه|جلدي|جلده|وشي|وشه|عينى|عيني)/.test(t)) return 'body';
-  if (/(طفل|طفال|عيال|عيل|رضيع|بيبي|كلب|قطة|قطه|عصفور)/.test(t)) return 'child';
-  if (/(منتج مش معروف|عبوة مش معروفة|مش عارف ده ايه|مش عارفة ده ايه|حاجة مش عارفها)/.test(t)) return 'unknown';
-  return '';
-}
-function aSafetyReply(q) {
-  if (aHazardKind(q)) return A_HAZ_REPLY;
-  if (A_MIXV.test(String(q || '')) || (A_BLEACH.test(String(q || '')) && /مع/.test(String(q || '')))) return A_MIX_REPLY;
-  return '';
-}
 async function aAdvice(env, q, d) {
   const cls = aSurfaceClass(d.surface);
   const sys = 'انت مساعد محل العمدة للمنظفات في شبين الكوم. بتكلم العميل مباشرة بالعامية المصرية، كلام بسيط زي واحد بيقول لواحد تاني.\n' +
     'اكتب جملتين قصار بس (مش أكتر). من غير مقدمات ولا ترقيم ولا رموز ولا عناوين.\n' +
-    'قواعد أمان صارمة، ممنوع تكسرها مهما كان السؤال:\n' +
-    '- ممنوع تماماً اقتراح خلط أي منظفين مع بعض. وممنوع تماماً إضافة أي حاجة على الكلور أو الكلوركس (لا خل، لا أمونيا، لا صابون، لا أي منظف تاني). الخلط بيطلع غازات سامة. لو السؤال عن خلط، ارفض وقول إنه خطر.\n' +
-    '- النصيحة تكون خطوات أولى محافظة بس: نشّف أو امسح بقماشة ناشفة، وميه عادية لو السطح يتحمل، واقرا إرشادات العبوة.\n' +
-    '- ممنوع وصفات بيتية أو خلطات من البيت (ليمون، ملح، خل، بيكربونات، كحول، معجون أسنان، أي حاجة زي دي).\n' +
+    'قواعد لازم تلتزم بيها:\n' +
     '- ممنوع أي سعر أو ماركة أو اسم منتج.\n' +
     '- ممنوع أي كلام عن الصورة أو عن الوصف أو عن الكاميرا.\n' +
-    '- ممنوع تكتب أي كلمة مش عربي.\n' +
+    '- ممنوع تخلط مواد كيميائية مع بعض، ولو الخلط خطر نبه إنه خطر.\n' +
     '- لو السطح حساس (حرير، صوف، جلد، رخام، خشب مطلي، قماش غامق) قول يجرّب في حتة مخفية الأول.\n' +
     (cls === 'dry' ? '- السطح ده ما يتحملش الميه. ممنوع تماماً تقول اغسلها أو انقعها أو تستخدم ميه كتير. النصيحة تكون تنضيف جاف بس (قفشة أو قماشة ناشفة أو فرشاة ناعمة).\n' : '') +
-    'شكل الرد: «البقعة دي دهنية. امسحها بقماشة ناشفة وسيبها، واقرا إرشادات العبوة قبل أي حاجة تانية.»';
+    'ممنوع تكتب أي كلمة مش عربي.\n' +
+    'شكل الرد: «البقعة دي دهنية. حط عليها شوية صابون سائل وسيبها ربع ساعة، وبعدين اغسلها بميه دافية. لو القماش غامق جرّبها في حتة مخفية الأول.»';
   const user = 'السطح: ' + (aArText(d.surface) || 'مش معروف') + '\n' +
     'نوع البقعة: ' + (aArText(d.kind) || 'مش معروف') + '\n\n' +
     'سؤال العميل: ' + (q || 'إزاي أنضف البقعة دي؟');
@@ -738,8 +718,6 @@ export default {
         if (v.hn >= A_HOUR) return json({ ok: true, reply: 'وصلت حد الأسئلة في الساعة (10 أسئلة). جرّب تاني بعد شوية، أو اكتب لنا على واتساب.', handoff: true, items: [], limited: 'hour' });
         if (v.dn >= A_DAY) return json({ ok: true, reply: 'وصلت حد الأسئلة النهاردة (40 سؤال). كلمنا على واتساب وأهلاً بيك تاني بكرة.', handoff: true, items: [], limited: 'day' });
         const cat = await getCatalog(env, request);
-        const safeReply = aSafetyReply(q);
-        if (safeReply) return json({ ok: true, reply: safeReply, handoff: true, items: [], photo: !!img, safety: true });
         if (img) {
           if (img.length > 1600000) return json({ ok: true, reply: 'الصورة كبيرة أوي. صوّرها تاني من مسافة أبعد شوية وجرّب.', handoff: false, items: [], photo: true });
           const pkey = 'a:pc:' + day;
@@ -1286,7 +1264,16 @@ export default {
         }
 
         if (path === '/api/admin/orders' && method === 'GET') {
-          const idx = await readJson(env, ORDERS_KEY, []);
+          let idx = await readJson(env, ORDERS_KEY, []);
+          let recovered = false;
+          if (!Array.isArray(idx) || !idx.length) {
+            try {
+              const ls = await env.OMDA.list({ prefix: 'order:', limit: 200 });
+              const keys = (ls && ls.keys) || [];
+              const nos = keys.map((k) => String((k && k.name) || '').replace(/^order:/, '')).filter(Boolean);
+              if (nos.length) { idx = nos; recovered = true; }
+            } catch (e) { /* keep the empty index */ }
+          }
           const lim = Math.max(1, Math.min(100, Number(url.searchParams.get('limit')) || 50));
           const out = [];
           for (const no of idx.slice(0, lim)) {
@@ -1305,7 +1292,7 @@ export default {
             return a;
           })();
           for (const o of all) if (counts[o.status] !== undefined) counts[o.status]++;
-          return json({ ok: true, orders: out, total: idx.length, counts, statuses: STATUSES });
+          return json({ ok: true, orders: out, total: idx.length, recovered: recovered, counts, statuses: STATUSES });
         }
 
         if (path === '/api/admin/order' && method === 'POST') {
