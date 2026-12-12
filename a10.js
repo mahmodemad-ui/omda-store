@@ -8,6 +8,7 @@ $('q').addEventListener('input', (e) => {
   term = e.target.value; $('qx').hidden = !term;
   if (tab !== 'home') { tab = 'home'; document.querySelectorAll('#tabbar button').forEach((b) => b.classList.toggle('on', b.dataset.tab === 'home')); }
   renderHome();
+  window.scrollTo({ top: 0 });
 });
 $('qx').onclick = () => { term = ''; $('q').value = ''; $('qx').hidden = true; renderHome(); };
 
