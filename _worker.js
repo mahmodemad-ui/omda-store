@@ -677,6 +677,66 @@ async function aAdvice(env, q, d) {
   } catch (e) { return ''; }
 }
 
+
+/* ===== admin: voice -> product draft ===== */
+function aVoiceDraft(text) {
+  let s = String(text || '').replace(/[\u0660-\u0669]/g, function (d) { return String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)); });
+  const tens = { 'عشرين': 20, 'تلاتين': 30, 'ثلاثين': 30, 'اربعين': 40, 'أربعين': 40, 'خمسين': 50, 'ستين': 60, 'سبعين': 70, 'تمانين': 80, 'ثمانين': 80, 'تسعين': 90 };
+  const units = { 'واحد': 1, 'اثنين': 2, 'اتنين': 2, 'تلاتة': 3, 'ثلاثة': 3, 'اربعة': 4, 'أربعة': 4, 'خمسة': 5, 'ستة': 6, 'سبعة': 7, 'تمانية': 8, 'ثمانية': 8, 'تسعة': 9 };
+  const uKeys = Object.keys(units).join('|');
+  const tKeys = Object.keys(tens).join('|');
+  s = s.replace(new RegExp('(' + uKeys + ')\\s*و\\s*(' + tKeys + ')', 'g'), function (m, a, b) { return ' ' + ((units[a] || 0) + (tens[b] || 0)) + ' '; });
+  Object.keys(tens).forEach(function (k) { s = s.split(k).join(' ' + tens[k] + ' '); });
+  Object.keys(units).forEach(function (k) { s = s.split(k).join(' ' + units[k] + ' '); });
+  s = s.split('مية').join(' 100 ').split('مائة').join(' 100 ').split('ميه').join(' 100 ');
+  s = s.replace(/\s+/g, ' ').trim();
+
+  let price = null;
+  const pm = s.match(/(\d+(?:[.,]\d+)?)\s*(?:جنيه|جنية|جنيهات|ج\.م|ج(?![a-z]))/i);
+  if (pm) price = Number(String(pm[1]).replace(',', '.'));
+  if (price === null) {
+    const pm2 = s.match(/(?:بسعره|بسعر|سعره|سعر|بـ|ب)\s*(\d+(?:[.,]\d+)?)/);
+    if (pm2) price = Number(String(pm2[1]).replace(',', '.'));
+  }
+
+  let size = '';
+  const sm = s.match(/(\d+(?:[.,]\d+)?)\s*(لتر|لترات|ملي|مل|كيلو|كجم|كيلوجرام|جرام|جم|جرامات)/);
+  if (sm) size = (String(sm[1]).replace(',', '.')) + ' ' + sm[2];
+  else if (/نص\s*لتر/.test(s)) size = 'نص لتر';
+  else if (/ربع\s*لتر/.test(s)) size = 'ربع لتر';
+  else if (/نص\s*كيلو/.test(s)) size = 'نص كيلو';
+  else if (/ربع\s*كيلو/.test(s)) size = 'ربع كيلو';
+
+  let unit = 'قطعة';
+  if (/كرتونة|كرتون/.test(s)) unit = 'كرتونة';
+  else if (/عبوة|كيس|شوال/.test(s)) unit = 'عبوة';
+  else if (size && /لتر|ملي|مل/.test(size)) unit = 'لتر';
+  else if (size && /كيلو|كجم|جرام|جم/.test(size)) unit = 'كيلو';
+
+  let category = '';
+  const cm = s.match(/القسم\s+([^\s،,.]+(?:\s+[^\s،,.]+)?)/);
+  if (cm) category = cm[1].trim();
+
+  let name = s
+    .replace(/القسم\s+[^،,.]+/g, ' ')
+    .replace(/\d+(?:[.,]\d+)?\s*(?:جنيه|جنية|جنيهات|ج\.م)/g, ' ')
+    .replace(/\d+(?:[.,]\d+)?\s*(لتر|لترات|ملي|مل|كيلو|كجم|كيلوجرام|جرام|جم|جرامات)/g, ' ')
+    .replace(/(?:بسعره|بسعر|سعره|سعر|بـ)\s*\d+(?:[.,]\d+)?/g, ' ')
+    .replace(/\b(عندي|عايز|ضيف|أضف|اضف|منتج|جديد|بـ|ب|و)\b/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  name = name.replace(/(نص|ربع)\s*(لتر|كيلو)/g, ' ').replace(/[،,.]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const junkHead = /^(?:عندي|عايز|ضيف|أضف|اضف|منتج|جديد|و)$/;
+  const junkTail = /^(?:بسعره|بسعر|سعره|سعر|بـ|ب|و|من|على)$/;
+  let parts = name.split(' ').filter(Boolean);
+  while (parts.length && junkTail.test(parts[parts.length - 1])) parts.pop();
+  while (parts.length && junkHead.test(parts[0])) parts.shift();
+  name = parts.join(' ');
+  if (name.length > 60) name = name.slice(0, 60).trim();
+
+  return { name: name, price: price, size: size, unit: unit, category: category, raw: s.slice(0, 200) };
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -1447,6 +1507,26 @@ export default {
             hashBefore: before, hashAfter: after, expected: backup.hash || '',
             identical: !!backup.hash && after === backup.hash,
           });
+        }
+
+        if (path === '/api/admin/transcribe' && method === 'POST') {
+          const body = await request.json().catch(() => ({}));
+          const b64 = String(body.audio || '').replace(/^data:[^,]*,/, '');
+          if (!b64) return json({ ok: false, error: 'مفيش صوت في الطلب' }, 400);
+          if (b64.length > 3000000) return json({ ok: false, error: 'التسجيل طويل أوي — سجّل تاني في حدود 30 ثانية' }, 400);
+          let bin = '';
+          try { bin = atob(b64); } catch (e) { return json({ ok: false, error: 'الصوت مش مقروء' }, 400); }
+          const bytes = new Array(bin.length);
+          for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+          let text = '';
+          try {
+            const r = await env.AI.run('@cf/openai/whisper', { audio: bytes });
+            text = String((r && (r.text || (r.result && r.result.text))) || '').trim();
+          } catch (e) {
+            return json({ ok: false, error: 'مش قادر أسمع التسجيل: ' + String((e && e.message) || e).slice(0, 140) }, 500);
+          }
+          if (!text) return json({ ok: false, error: 'مفيش كلام واضح في التسجيل — جرّب تاني في مكان أهدى' }, 200);
+          return json({ ok: true, text: text.slice(0, 300), draft: aVoiceDraft(text) });
         }
 
         if (path === '/api/admin/code' && method === 'POST') {
