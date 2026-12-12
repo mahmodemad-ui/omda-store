@@ -4,6 +4,20 @@ const SLIDES = () => [
   { t: 'مش لاقي صنف؟', s: 'كلّمنا على واتساب ونشوفهولك', cta: 'كلّمنا دلوقتي', act: 'wa' }
 ];
 function renderHome() {
+  const qq = norm(term.trim());
+  if (qq) {
+    const list = DATA.products.filter((p) => norm(p.name + ' ' + (p.company || '') + ' ' + (p.category || '')).includes(qq));
+    let sh = '<div class="shead"><h3>نتايج البحث</h3><span class="more">' + list.length + ' منتج</span></div>';
+    sh += '<div class="grid" id="grid">' + list.map(cardHTML).join('') + '</div>';
+    if (!list.length) {
+      sh += '<div class="empty"><div class="ic">🔍</div><b>مفيش نتايج للبحث ده</b>' +
+        '<p>جرّب كلمة تانية، أو كلّمنا على واتساب ونشوفهولك.</p>' +
+        '<a class="btn" href="' + wa('السلام عليكم، بدور على صنف مش لاقيه في المتجر') + '" target="_blank" rel="noopener">كلّمنا على واتساب</a></div>';
+    }
+    $('view').innerHTML = sh;
+    observeImages();
+    return;
+  }
   const brands = (DATA.brands || []).slice().sort((a, b) => (b.count || 0) - (a.count || 0));
   const counts = {};
   DATA.products.forEach((p) => { if (p.brandId) counts[p.brandId] = (counts[p.brandId] || 0) + 1; });
