@@ -57,6 +57,7 @@ function toggleTheme() {
 /* ===== data ===== */
 const CAT_LS = 'omda_cat_last';
 const catOk = (d) => !!(d && Array.isArray(d.products) && d.products.length);
+const catShape = (d) => !!(d && Array.isArray(d.products) && Array.isArray(d.categories));
 async function fetchCat(url, ms) {
   const ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
   const t = setTimeout(() => { try { ctl && ctl.abort(); } catch (e) {} }, ms);
@@ -64,21 +65,22 @@ async function fetchCat(url, ms) {
     const r = await fetch(url, { cache: 'no-cache', signal: ctl ? ctl.signal : undefined });
     if (!r.ok) return null;
     const d = await r.json();
-    return catOk(d) ? d : null;
+    return catShape(d) ? d : null;
   } catch (e) { return null; } finally { clearTimeout(t); }
 }
 async function loadCatalog() {
   for (let i = 0; i < 2; i++) {
     const d = await fetchCat('/api/products', 12000);
-    if (d) { try { localStorage.setItem(CAT_LS, JSON.stringify(d)); } catch (e) {} return d; }
+    if (d) {
+      try { if (d.products.length) localStorage.setItem(CAT_LS, JSON.stringify(d)); else localStorage.removeItem(CAT_LS); } catch (e) {}
+      return d;
+    }
     if (i === 0) await new Promise((s) => setTimeout(s, 900));
   }
   try {
     const raw = localStorage.getItem(CAT_LS);
     if (raw) { const d = JSON.parse(raw); if (catOk(d)) { d.offline = 1; return d; } }
   } catch (e) {}
-  const d2 = await fetchCat('products.json', 12000);
-  if (d2) { d2.offline = 1; return d2; }
   return { shop: {}, categories: [], products: [], offline: 1 };
 }
 
