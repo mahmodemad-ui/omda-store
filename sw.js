@@ -1,6 +1,6 @@
-const V = 'omda-v7';
-const FILES = ['./', 's0.css', 's1.css', 's2.css', 's3.css', 's4.css', 's5.css', 's6.css', 's7.css', 's8.css',
-  'a1.js', 'a2.js', 'a3.js', 'a4.js', 'a5.js', 'a5b.js', 'a6.js', 'a7.js', 'a8.js', 'a9.js', 'a10.js',
+const V = 'omda-v8';
+const FILES = ['./', 's0.css?v=8', 's1.css?v=8', 's2.css?v=8', 's3.css?v=8', 's4.css?v=8', 's5.css?v=8', 's6.css?v=8', 's7.css?v=8', 's8.css?v=8',
+  'a1.js?v=8', 'a2.js?v=8', 'a3.js?v=8', 'a4.js?v=8', 'a5.js?v=8', 'a5b.js?v=8', 'a6.js?v=8', 'a7.js?v=8', 'a8.js?v=8', 'a9.js?v=8', 'a10.js?v=8', 'a11.js?v=8',
   'manifest.webmanifest', 'icon.svg', 'fonts/cairo-arabic.woff2', 'fonts/cairo-latin.woff2'];
 self.addEventListener('install', (e) => {
   self.skipWaiting();
