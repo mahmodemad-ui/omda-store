@@ -81,8 +81,6 @@ async function loadCatalog() {
     const raw = localStorage.getItem(CAT_LS);
     if (raw) { const d = JSON.parse(raw); if (catOk(d)) { d.offline = 1; return d; } }
   } catch (e) {}
-  const d2 = await fetchCat('products.json', 12000);
-  if (d2) { d2.offline = 1; return d2; }
   return { shop: {}, categories: [], products: [], offline: 1 };
 }
 
