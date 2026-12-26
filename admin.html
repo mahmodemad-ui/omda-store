@@ -779,7 +779,7 @@ function openForm(p) {
   fillBrands(p ? (p.brandId || '') : '');
   $('f_size').value = p ? (p.size || '') : '';
   $('f_price').value = (p && typeof p.price === 'number') ? p.price : '';
-  $('f_ask').checked = !(p && typeof p.price === 'number');
+  $('f_ask').checked = !!(p && !(typeof p.price === 'number'));
   $('f_price').disabled = $('f_ask').checked;
   $('f_unit').value = (p && p.unit) || 'قطعة';
   $('f_stock').value = (p && typeof p.stock === 'number') ? p.stock : '';

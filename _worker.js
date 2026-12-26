@@ -1299,31 +1299,40 @@ async function aAdvice(env, q, d) {
 /* ===== admin: voice -> product draft ===== */
 function aVoiceDraft(text) {
   let s = String(text || '').replace(/[\u0660-\u0669]/g, function (d) { return String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)); });
-  const tens = { 'عشرين': 20, 'تلاتين': 30, 'ثلاثين': 30, 'اربعين': 40, 'أربعين': 40, 'خمسين': 50, 'ستين': 60, 'سبعين': 70, 'تمانين': 80, 'ثمانين': 80, 'تسعين': 90 };
+  const tens = { 'عشرين': 20, 'عشرون': 20, 'تلاتين': 30, 'تلاتون': 30, 'ثلاثين': 30, 'ثلاثون': 30, 'اربعين': 40, 'أربعين': 40, 'اربعون': 40, 'أربعون': 40, 'خمسين': 50, 'خمسون': 50, 'ستين': 60, 'ستون': 60, 'سبعين': 70, 'سبعون': 70, 'تمانين': 80, 'تمانون': 80, 'ثمانين': 80, 'ثمانون': 80, 'تسعين': 90, 'تسعون': 90 };
   const units = { 'واحد': 1, 'اثنين': 2, 'اتنين': 2, 'تلاتة': 3, 'ثلاثة': 3, 'اربعة': 4, 'أربعة': 4, 'خمسة': 5, 'ستة': 6, 'سبعة': 7, 'تمانية': 8, 'ثمانية': 8, 'تسعة': 9 };
   const uKeys = Object.keys(units).join('|');
   const tKeys = Object.keys(tens).join('|');
+  const hundreds = { 'مية': 100, 'مائة': 100, 'ميه': 100 };
+  const hKeys = Object.keys(hundreds).join('|');
+  s = s.replace(new RegExp('(' + hKeys + ')\\s*و\\s*(' + tKeys + '|' + uKeys + ')', 'g'), function (m, a, b) {
+    return ' ' + ((hundreds[a] || 0) + (tens[b] || units[b] || 0)) + ' ';
+  });
   s = s.replace(new RegExp('(' + uKeys + ')\\s*و\\s*(' + tKeys + ')', 'g'), function (m, a, b) { return ' ' + ((units[a] || 0) + (tens[b] || 0)) + ' '; });
   Object.keys(tens).forEach(function (k) { s = s.split(k).join(' ' + tens[k] + ' '); });
+  Object.keys(hundreds).forEach(function (k) { s = s.split(k).join(' ' + hundreds[k] + ' '); });
   Object.keys(units).forEach(function (k) { s = s.split(k).join(' ' + units[k] + ' '); });
-  s = s.split('مية').join(' 100 ').split('مائة').join(' 100 ').split('ميه').join(' 100 ');
   s = s.replace(/\s+/g, ' ').trim();
 
+  const numRe = '\\d+(?:[.,]\\d+)?';
   let price = null;
-  const pm = s.match(/(\d+(?:[.,]\d+)?)\s*(?:جنيه|جنية|جنيهات|ج\.م|ج(?![a-z]))/i);
+  const pm = s.match(new RegExp('(' + numRe + ')\\s*(?:جنيه|جنية|جنيهات|ج\\.م|ج)(?=\\s|$)', 'i'));
   if (pm) price = Number(String(pm[1]).replace(',', '.'));
   if (price === null) {
-    const pm2 = s.match(/(?:بسعره|بسعر|سعره|سعر|بـ|ب)\s*(\d+(?:[.,]\d+)?)/);
+    const pm2 = s.match(new RegExp('(?:^|\\s)(?:بسعره|بسعر|سعره|سعر|بـ|ب)\\s*(' + numRe + ')'));
     if (pm2) price = Number(String(pm2[1]).replace(',', '.'));
   }
 
   let size = '';
-  const sm = s.match(/(\d+(?:[.,]\d+)?)\s*(لتر|لترات|ملي|مل|كيلو|كجم|كيلوجرام|جرام|جم|جرامات)/);
+  const sm = s.match(new RegExp('(' + numRe + ')\\s*(لتر|لترات|ملي|مل|كيلو|كجم|كيلوجرام|جرام|جم|جرامات)'));
   if (sm) size = (String(sm[1]).replace(',', '.')) + ' ' + sm[2];
   else if (/نص\s*لتر/.test(s)) size = 'نص لتر';
   else if (/ربع\s*لتر/.test(s)) size = 'ربع لتر';
   else if (/نص\s*كيلو/.test(s)) size = 'نص كيلو';
   else if (/ربع\s*كيلو/.test(s)) size = 'ربع كيلو';
+  else if (/(?:^|\s)لتر(?:ات)?(?:\s|$)/.test(s)) size = '1 لتر';
+  else if (/(?:^|\s)كيلو(?:جرام)?(?:\s|$)/.test(s)) size = '1 كيلو';
+  const bareUnit = size === '1 لتر' ? 'لتر' : (size === '1 كيلو' ? 'كيلو' : '');
 
   let unit = 'قطعة';
   if (/كرتونة|كرتون/.test(s)) unit = 'كرتونة';
@@ -1332,17 +1341,19 @@ function aVoiceDraft(text) {
   else if (size && /كيلو|كجم|جرام|جم/.test(size)) unit = 'كيلو';
 
   let category = '';
-  const cm = s.match(/القسم\s+([^\s،,.]+(?:\s+[^\s،,.]+)?)/);
+  const cs = s.replace(/للقسم/g, ' القسم ').replace(/(?:^|\s)قسم(\s)/g, ' القسم$1');
+  const cm = cs.match(/القسم\s+([^\s،,.]+(?:\s+[^\s،,.]+)?)/);
   if (cm) category = cm[1].trim();
 
   let name = s
-    .replace(/القسم\s+[^،,.]+/g, ' ')
-    .replace(/\d+(?:[.,]\d+)?\s*(?:جنيه|جنية|جنيهات|ج\.م)/g, ' ')
-    .replace(/\d+(?:[.,]\d+)?\s*(لتر|لترات|ملي|مل|كيلو|كجم|كيلوجرام|جرام|جم|جرامات)/g, ' ')
-    .replace(/(?:بسعره|بسعر|سعره|سعر|بـ)\s*\d+(?:[.,]\d+)?/g, ' ')
+    .replace(/(?:^|\s)(?:للقسم|القسم)\s+[^،,.]+/g, ' ')
+    .replace(new RegExp(numRe + '\\s*(?:جنيه|جنية|جنيهات|ج\\.م)', 'g'), ' ')
+    .replace(new RegExp(numRe + '\\s*(لتر|لترات|ملي|مل|كيلو|كجم|كيلوجرام|جرام|جم|جرامات)', 'g'), ' ')
+    .replace(new RegExp('(?:^|\\s)(?:بسعره|بسعر|سعره|سعر|بـ|ب)\\s*' + numRe, 'g'), ' ')
     .replace(/\b(عندي|عايز|ضيف|أضف|اضف|منتج|جديد|بـ|ب|و)\b/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+  if (bareUnit) name = name.replace(new RegExp('(?:^|\\s)' + bareUnit + '(?:\\s|$)', 'g'), ' ');
   name = name.replace(/(نص|ربع)\s*(لتر|كيلو)/g, ' ').replace(/[،,.]+/g, ' ').replace(/\s+/g, ' ').trim();
   const junkHead = /^(?:عندي|عايز|ضيف|أضف|اضف|منتج|جديد|و)$/;
   const junkTail = /^(?:بسعره|بسعر|سعره|سعر|بـ|ب|و|من|على)$/;
@@ -1354,7 +1365,6 @@ function aVoiceDraft(text) {
 
   return { name: name, price: price, size: size, unit: unit, category: category, raw: s.slice(0, 200) };
 }
-
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
