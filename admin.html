@@ -28,6 +28,11 @@ button:disabled{opacity:.55}
 .row{display:flex;gap:8px;align-items:center}
 .row>*{flex:1}
 .head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}
+.headbtns{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+#whoami{font-size:12px;line-height:1.5;text-align:left;max-width:150px}
+.pwbox{direction:ltr;font-family:ui-monospace,monospace;font-size:20px;letter-spacing:2px;background:#fff;border:1px dashed #0f9d58;border-radius:8px;padding:8px 10px;margin:6px 0;text-align:center;user-select:all}
+.head h1{font-size:22px}
+#whoami{max-width:110px}
 .tabs{display:flex;gap:6px;background:#e8edef;padding:5px;border-radius:12px;margin-bottom:12px}
 .tabs button{flex:1;background:transparent;color:var(--ink);padding:10px;font-size:15px}
 .tabs button.on{background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.12)}
@@ -93,10 +98,15 @@ dialog{position:fixed;inset:0;margin:auto}
 <body>
 <div id="loginView" class="wrap" hidden>
   <h1>لوحة إدارة متجر العمدة</h1>
-  <p class="muted">ادخل الكود السري اللي معاك.</p>
+  <p class="muted">ادخل بحسابك.</p>
   <div class="card">
-    <label for="code">الكود</label>
-    <input id="code" type="password" autocomplete="current-password" placeholder="••••••••">
+    <label for="username">اسم المستخدم</label>
+    <input id="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="مثال: mahmoud">
+    <div style="height:12px"></div>
+    <label for="password">كلمة السر</label>
+    <input id="password" type="password" autocomplete="current-password" placeholder="••••••••">
+    <div style="height:12px"></div>
+    <label style="display:flex;gap:8px;align-items:center;font-size:14px"><input id="remember" type="checkbox" checked style="width:auto"> خليني داخل على الجهاز ده</label>
     <div style="height:12px"></div>
     <button id="loginBtn" style="width:100%">دخول</button>
     <div id="loginMsg" class="msg"></div>
@@ -105,16 +115,22 @@ dialog{position:fixed;inset:0;margin:auto}
 </div>
 
 <div id="setupView" class="wrap" hidden>
-  <h1>حدد كود الدخول</h1>
-  <p class="muted">دي أول مرة تفتح اللوحة. اختار كود تدخل بيه من هنا ورايح (6 خانات على الأقل)، واكتبه مرتين.</p>
+  <h1>أول حساب مدير</h1>
+  <p class="muted">دي أول مرة تتفتح اللوحة. اعمل حساب المدير بتاعك، وبعده تقدر تضيف حسابات للموظفين كل واحد بصلاحيته.</p>
   <div class="card">
-    <label for="newCode">الكود الجديد</label>
-    <input id="newCode" type="password" autocomplete="new-password" placeholder="••••••">
+    <label for="suName">اسمك</label>
+    <input id="suName" type="text" placeholder="محمود">
+    <div style="height:10px"></div>
+    <label for="suUser">اسم المستخدم (حروف إنجليزي)</label>
+    <input id="suUser" type="text" autocapitalize="none" spellcheck="false" placeholder="mahmoud">
+    <div style="height:10px"></div>
+    <label for="newCode">كلمة السر (8 حروف على الأقل)</label>
+    <input id="newCode" type="password" autocomplete="new-password">
+    <div style="height:10px"></div>
+    <label for="newCode2">تأكيد كلمة السر</label>
+    <input id="newCode2" type="password" autocomplete="new-password">
     <div style="height:12px"></div>
-    <label for="newCode2">تأكيد الكود</label>
-    <input id="newCode2" type="password" autocomplete="new-password" placeholder="••••••">
-    <div style="height:12px"></div>
-    <button id="setupBtn" style="width:100%">حفظ الكود</button>
+    <button id="setupBtn" style="width:100%">اعمل الحساب</button>
     <div id="setupMsg" class="msg"></div>
   </div>
   <div class="foot">محل العمدة للمنظفات</div>
@@ -126,7 +142,7 @@ dialog{position:fixed;inset:0;margin:auto}
       <h1>لوحة الإدارة</h1>
       <div class="muted" id="shopName">محل العمدة للمنظفات</div>
     </div>
-    <button class="ghost" id="codeBtn">تغيير الكود</button>
+    <div class="headbtns"><span id="whoami" class="muted"></span><button class="ghost" id="codeBtn">كلمة السر</button></div>
     <button class="ghost" id="logoutBtn">خروج</button>
   </div>
   <div class="tabs">
@@ -139,6 +155,7 @@ dialog{position:fixed;inset:0;margin:auto}
     <button data-tab="deliv">التوصيل</button>
     <button data-tab="import">استيراد</button>
     <button data-tab="data">البيانات</button>
+    <button data-tab="staff">الموظفين</button>
   </div>
   <section id="tab-products">
     <div class="row" style="margin-bottom:10px"><button class="mint" id="addBtn">+ منتج جديد</button><button id="voiceBtn" style="flex:0 0 auto;background:#0EA5E9;color:#fff">🎤 إضافة بالصوت</button></div>
@@ -293,16 +310,44 @@ dialog{position:fixed;inset:0;margin:auto}
   </section>
 </div>
 
+  <section id="tab-staff" hidden>
+    <div class="card">
+      <h3 style="margin:0 0 6px">إضافة موظف</h3>
+      <div class="muted" style="margin-bottom:10px">كل موظف ليه حسابه وكلمة سر لوحده. الصلاحية بتحدد هو يقدر يعمل إيه.</div>
+      <label for="uName">اسم الموظف</label>
+      <input id="uName" type="text" placeholder="مثال: حسن">
+      <div style="height:8px"></div>
+      <label for="uUser">اسم المستخدم (حروف إنجليزي)</label>
+      <input id="uUser" type="text" autocapitalize="none" spellcheck="false" placeholder="hassan">
+      <div style="height:8px"></div>
+      <label for="uPhone">رقم الموبايل (اختياري)</label>
+      <input id="uPhone" type="tel" inputmode="tel" placeholder="01xxxxxxxxx">
+      <div style="height:8px"></div>
+      <label for="uRole">الصلاحية</label>
+      <select id="uRole">
+        <option value="cashier">كاشير — الطلبات بس</option>
+        <option value="staff">موظف — الطلبات والمخزون</option>
+        <option value="manager">مسؤول المتجر — المنتجات والأسعار والإعلان والتوصيل</option>
+        <option value="admin">مدير النظام — كل حاجة والموظفين</option>
+      </select>
+      <div style="height:12px"></div>
+      <button class="mint" id="uAdd" style="width:100%">أضف الموظف</button>
+      <div id="uMsg" class="msg"></div>
+    </div>
+    <div id="uList"></div>
+  </section>
+
 <dialog id="cdlg">
   <div class="dlg-in">
-    <div class="dlg-head"><b>تغيير كود الدخول</b><button type="button" class="close" id="cdlgClose">×</button></div>
-    <label for="oldCode">الكود الحالي</label>
+    <div class="dlg-head"><b>تغيير كلمة السر</b><button type="button" class="close" id="cdlgClose">×</button></div>
+    <div id="cdlgHint" class="muted" style="margin-bottom:10px"></div>
+    <label for="oldCode">كلمة السر الحالية</label>
     <input id="oldCode" type="password" autocomplete="current-password">
     <div style="height:10px"></div>
-    <label for="chCode">الكود الجديد</label>
+    <label for="chCode">كلمة السر الجديدة (8 حروف على الأقل)</label>
     <input id="chCode" type="password" autocomplete="new-password">
     <div style="height:10px"></div>
-    <label for="chCode2">تأكيد الكود الجديد</label>
+    <label for="chCode2">تأكيد كلمة السر الجديدة</label>
     <input id="chCode2" type="password" autocomplete="new-password">
     <div id="cdlgMsg" class="msg"></div>
     <div style="height:12px"></div>
@@ -460,29 +505,59 @@ const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({'&':'&
 const money = (n) => Number(n).toLocaleString('en-US', {maximumFractionDigits:2}) + ' ج.م';
 function msg(el, text, kind) { el.textContent = text; el.className = 'msg ' + (kind || 'err'); }
 
+let ME = null;
+const ROLE_TABS = {
+  admin: ['products', 'cats', 'brands', 'stock', 'orders', 'ann', 'deliv', 'import', 'data', 'staff'],
+  manager: ['products', 'cats', 'brands', 'stock', 'orders', 'ann', 'deliv', 'import', 'data'],
+  staff: ['orders', 'stock'],
+  cashier: ['orders'],
+};
+
+function applyRole() {
+  const allowed = ROLE_TABS[(ME && ME.role) || 'cashier'] || ['orders'];
+  document.querySelectorAll('.tabs button').forEach((b) => {
+    const t = b.getAttribute('data-tab');
+    b.hidden = allowed.indexOf(t) < 0;
+    if (b.hidden && b.classList.contains('on')) {
+      b.classList.remove('on');
+      const first = document.querySelector('.tabs button:not([hidden])');
+      if (first) first.click();
+    }
+  });
+  const who = $('whoami');
+  if (who) who.textContent = ME ? ((ME.name || ME.username) + ' · ' + (ME.roleLabel || ME.role)) : '';
+}
+
 async function boot() {
   let s = null;
   try { s = await api('/api/session'); } catch (e) {}
-  if (s && s.ok) return showApp();
+  if (s && s.ok) { ME = s.user; return showApp(); }
   if (s && s.needsSetup) return showSetup();
   $('loginView').hidden = false;
+  const u = $('username');
+  if (u) u.focus();
 }
 
 function showSetup() {
   $('loginView').hidden = true;
   $('appView').hidden = true;
   $('setupView').hidden = false;
-  $('newCode').focus();
+  $('suUser').focus();
 }
 
 $('setupBtn').onclick = async () => {
+  const name = $('suName').value.trim();
+  const user = $('suUser').value.trim().toLowerCase();
   const a = $('newCode').value;
   const b = $('newCode2').value;
-  if (a.length < 6) return msg($('setupMsg'), 'الكود لازم 6 خانات على الأقل');
-  if (a !== b) return msg($('setupMsg'), 'الكودين مش زي بعض');
+  if (!name) return msg($('setupMsg'), 'اكتب اسمك');
+  if (!/^[a-z0-9._-]{3,60}$/.test(user)) return msg($('setupMsg'), 'اسم المستخدم حروف إنجليزي وأرقام بس (3 حروف على الأقل)');
+  if (a.length < 8) return msg($('setupMsg'), 'كلمة السر لازم 8 حروف على الأقل');
+  if (a !== b) return msg($('setupMsg'), 'كلمتين السر مش زي بعض');
   $('setupBtn').disabled = true;
   try {
-    await api('/api/setup', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: a }) });
+    const r = await api('/api/setup', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: user, password: a, name: name }) });
+    ME = r.user;
     $('setupView').hidden = true;
     await showApp();
   } catch (e) { msg($('setupMsg'), e.message); }
@@ -492,6 +567,7 @@ $('setupBtn').onclick = async () => {
 $('codeBtn').onclick = () => {
   $('oldCode').value = ''; $('chCode').value = ''; $('chCode2').value = '';
   msg($('cdlgMsg'), '', 'ok');
+  $('cdlgHint').textContent = '';
   $('cdlg').showModal();
 };
 $('cdlgClose').onclick = () => $('cdlg').close();
@@ -499,12 +575,13 @@ $('chSaveBtn').onclick = async () => {
   const oldc = $('oldCode').value;
   const a = $('chCode').value;
   const b = $('chCode2').value;
-  if (a.length < 6) return msg($('cdlgMsg'), 'الكود الجديد لازم 6 خانات على الأقل');
-  if (a !== b) return msg($('cdlgMsg'), 'الكودين مش زي بعض');
+  if (a.length < 8) return msg($('cdlgMsg'), 'كلمة السر الجديدة لازم 8 حروف على الأقل');
+  if (a !== b) return msg($('cdlgMsg'), 'كلمتين السر مش زي بعض');
   $('chSaveBtn').disabled = true;
   try {
-    await api('/api/admin/code', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ old: oldc, code: a }) });
-    msg($('cdlgMsg'), 'اتغير ✓', 'ok');
+    await api('/api/password', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ old: oldc, password: a }) });
+    msg($('cdlgMsg'), 'اتغيرت ✓', 'ok');
+    if (ME) ME.mustChange = false;
     setTimeout(() => $('cdlg').close(), 800);
   } catch (e) { msg($('cdlgMsg'), e.message); }
   finally { $('chSaveBtn').disabled = false; }
@@ -512,13 +589,20 @@ $('chSaveBtn').onclick = async () => {
 
 async function showApp() {
   $('loginView').hidden = true;
+  $('setupView').hidden = true;
   $('appView').hidden = false;
+  applyRole();
   await loadCatalog();
   await loadAnn();
+  if (ME && ME.mustChange) {
+    $('cdlgHint').textContent = 'الحساب ده لسه بكلمة سر مؤقتة — غيّرها دلوقتي.';
+    msg($('cdlgMsg'), '', 'ok');
+    $('cdlg').showModal();
+  }
 }
 
 async function loadCatalog() {
-  CAT = await api('/api/products');
+  CAT = await api('/api/products?full=1');
   CAT.products = CAT.products || [];
   CAT.categories = CAT.categories || [];
   CAT.brands = CAT.brands || [];
@@ -1021,20 +1105,97 @@ document.addEventListener('click', async (e) => {
 });
 
 $('loginBtn').onclick = async () => {
-  const code = $('code').value.trim();
-  if (!code) return msg($('loginMsg'), 'اكتب الكود');
+  const user = $('username').value.trim().toLowerCase();
+  const pw = $('password').value;
+  if (!user || !pw) return msg($('loginMsg'), 'اكتب اسم المستخدم وكلمة السر');
   $('loginBtn').disabled = true;
   try {
-    await api('/api/login', { method: 'POST', headers: {'content-type':'application/json'}, body: JSON.stringify({ code: code }) });
+    const r = await api('/api/login', { method: 'POST', headers: {'content-type':'application/json'}, body: JSON.stringify({ username: user, password: pw, remember: $('remember').checked }) });
+    ME = r.user;
+    $('password').value = '';
     await showApp();
   } catch (e) {
-    if (/متحدد/.test(e.message)) { boot(); return; }
+    if (/متحدد|أول مرة/.test(e.message)) { boot(); return; }
     msg($('loginMsg'), e.message);
   }
   finally { $('loginBtn').disabled = false; }
 };
-$('code').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('loginBtn').click(); });
+$('password').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('loginBtn').click(); });
+$('username').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('password').focus(); });
+
 $('logoutBtn').onclick = async () => { try { await api('/api/logout', { method: 'POST' }); } catch (e) {} location.reload(); };
+
+async function loadStaff() {
+  const box = $('uList');
+  if (!box) return;
+  box.innerHTML = '<div class="card"><span class="muted">بجيب الموظفين…</span></div>';
+  try {
+    const r = await api('/api/admin/users');
+    const list = (r && r.users) || [];
+    if (!list.length) { box.innerHTML = '<div class="card"><b>مفيش موظفين لسه</b></div>'; return; }
+    box.innerHTML = list.map((u) => {
+      const badge = u.active ? '<span style="color:#0f9d58">شغال</span>' : '<span style="color:#d93025">موقوف</span>';
+      const last = u.lastLogin ? ('آخر دخول: ' + esc(String(u.lastLogin).slice(0, 16).replace('T', ' '))) : 'لسه ما دخلش';
+      return '<div class="card" style="margin-bottom:10px">' +
+        '<div style="display:flex;justify-content:space-between;gap:8px;align-items:center"><b>' + esc(u.name || u.username) + '</b>' + badge + '</div>' +
+        '<div class="muted" style="margin:4px 0 8px">' + esc(u.username) + ' · ' + esc(u.roleLabel || u.role) + (u.phone ? (' · ' + esc(u.phone)) : '') + '</div>' +
+        '<div class="muted" style="margin-bottom:8px">' + last + '</div>' +
+        '<div class="row">' +
+        '<select data-urole="' + esc(u.id) + '">' + ['cashier', 'staff', 'manager', 'admin'].map((r2) => '<option value="' + r2 + '"' + (u.role === r2 ? ' selected' : '') + '>' + esc(({cashier:'كاشير',staff:'موظف',manager:'مسؤول المتجر',admin:'مدير النظام'})[r2]) + '</option>').join('') + '</select>' +
+        '</div>' +
+        '<div class="row" style="margin-top:8px">' +
+        '<button class="ghost" data-ureset="' + esc(u.id) + '">كلمة سر جديدة</button>' +
+        '<button class="ghost" data-utoggle="' + esc(u.id) + '" data-active="' + (u.active ? '1' : '0') + '">' + (u.active ? 'إيقاف' : 'تشغيل') + '</button>' +
+        '</div></div>';
+    }).join('');
+    box.querySelectorAll('select[data-urole]').forEach((sel) => {
+      sel.onchange = async () => {
+        const id = sel.getAttribute('data-urole');
+        sel.disabled = true;
+        try { await api('/api/admin/user', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: id, role: sel.value }) }); await loadStaff(); }
+        catch (e) { msg($('uMsg'), e.message); sel.disabled = false; }
+      };
+    });
+    box.querySelectorAll('button[data-ureset]').forEach((b) => {
+      b.onclick = async () => {
+        const id = b.getAttribute('data-ureset');
+        b.disabled = true;
+        try {
+          const r2 = await api('/api/admin/user', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: id, resetPassword: true }) });
+          $('uMsg').className = 'msg ok';
+          $('uMsg').innerHTML = 'كلمة السر الجديدة:<div class="pwbox">' + esc(r2.tempPassword || '') + '</div>قولها للموظف — هيطلب منه يغيرها أول ما يدخل.';
+          await loadStaff();
+        } catch (e) { msg($('uMsg'), e.message); }
+        finally { b.disabled = false; }
+      };
+    });
+    box.querySelectorAll('button[data-utoggle]').forEach((b) => {
+      b.onclick = async () => {
+        const id = b.getAttribute('data-utoggle');
+        const active = b.getAttribute('data-active') === '1';
+        b.disabled = true;
+        try { await api('/api/admin/user', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: id, active: !active }) }); await loadStaff(); }
+        catch (e) { msg($('uMsg'), e.message); b.disabled = false; }
+      };
+    });
+  } catch (e) { box.innerHTML = '<div class="card"><span class="muted">' + esc(e.message) + '</span></div>'; }
+}
+
+$('uAdd').onclick = async () => {
+  const name = $('uName').value.trim();
+  const user = $('uUser').value.trim().toLowerCase();
+  if (!name) return msg($('uMsg'), 'اكتب اسم الموظف');
+  if (!/^[a-z0-9._-]{3,60}$/.test(user)) return msg($('uMsg'), 'اسم المستخدم حروف إنجليزي وأرقام بس (3 حروف على الأقل)');
+  $('uAdd').disabled = true;
+  try {
+    const r = await api('/api/admin/users', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: name, username: user, phone: $('uPhone').value.trim(), role: $('uRole').value }) });
+    $('uMsg').className = 'msg ok';
+    $('uMsg').innerHTML = 'اتضاف ✓<div class="pwbox">' + esc(r.tempPassword || '') + '</div>كلمة السر المؤقتة — قولها له، وهيطلب منه يغيرها أول دخول.';
+    $('uName').value = ''; $('uUser').value = ''; $('uPhone').value = '';
+    await loadStaff();
+  } catch (e) { msg($('uMsg'), e.message); }
+  finally { $('uAdd').disabled = false; }
+};
 
 document.querySelectorAll('.tabs button').forEach((b) => {
   b.onclick = () => {
@@ -1049,11 +1210,13 @@ document.querySelectorAll('.tabs button').forEach((b) => {
     $('tab-deliv').hidden = t !== 'deliv';
     $('tab-data').hidden = t !== 'data';
     $('tab-orders').hidden = t !== 'orders';
+    $('tab-staff').hidden = t !== 'staff';
     if (t === 'deliv') loadDeliv();
     if (t === 'stock') renderStock();
     if (t === 'cats') renderCats();
     if (t === 'brands') renderBrands();
     if (t === 'orders') loadOrders();
+    if (t === 'staff') loadStaff();
   };
 });
 

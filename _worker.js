@@ -70,17 +70,8 @@ function cookies(req) {
   return out;
 }
 
-const CODE_KEY = 'admin:code';
 const PBKDF2_ITER = 100000; // Workers WebCrypto caps PBKDF2 at 100k iterations
 
-async function codeRecord(env) {
-  const raw = await env.OMDA.get(CODE_KEY);
-  if (!raw) return null;
-  try {
-    const r = JSON.parse(raw);
-    return r && r.hash ? r : null;
-  } catch (e) { return null; }
-}
 
 async function pbkdf2(code, saltHex, iter) {
   const salt = new Uint8Array((String(saltHex).match(/.{2}/g) || []).map((h) => parseInt(h, 16)));
@@ -90,47 +81,16 @@ async function pbkdf2(code, saltHex, iter) {
   return hex(bits);
 }
 
-async function verifyCode(env, code) {
-  const rec = await codeRecord(env);
-  if (rec) return same(await pbkdf2(code, rec.salt, rec.iter), rec.hash);
-  if (env.ADMIN_CODE) return same(code, String(env.ADMIN_CODE));
-  return false;
-}
 
-async function sessionSecret(env) {
-  const rec = await codeRecord(env);
-  if (rec) return 's:' + rec.hash;
-  if (env.ADMIN_CODE) return 'e:' + String(env.ADMIN_CODE);
-  return null;
-}
-
-async function saveCode(env, code) {
-  const salt = hex(crypto.getRandomValues(new Uint8Array(16)));
-  const hash = await pbkdf2(code, salt, PBKDF2_ITER);
-  await env.OMDA.put(CODE_KEY, JSON.stringify({ salt, hash, iter: PBKDF2_ITER, ts: new Date().toISOString() }));
-}
-
-async function newSession(env) {
-  const secret = await sessionSecret(env);
-  if (!secret) return null;
-  const exp = Math.floor(Date.now() / 1000) + SESSION_MAX;
-  return `v1.${exp}.${await sign(secret, 'v1.' + exp)}`;
-}
-
-async function authed(req, env) {
-  const c = cookies(req)['omda_admin'];
-  if (!c) return false;
-  const secret = await sessionSecret(env);
-  if (!secret) return false;
-  const parts = c.split('.');
-  if (parts.length !== 3 || parts[0] !== 'v1') return false;
-  if (Number(parts[1]) < Math.floor(Date.now() / 1000)) return false;
-  return same(parts[2], await sign(secret, 'v1.' + parts[1]));
-}
-
-const cookieFor = (v) => `omda_admin=${v}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${SESSION_MAX}`;
-
-async function getCatalog(env, request) {
+async function getCatalog(env, request, opts) {
+  if (dbOf(env)) {
+    try {
+      await d1AutoMigrate(env);
+      return normalizeCatalog(await d1Catalog(env, !!(opts && opts.admin)));
+    } catch (e) {
+      /* if the database hiccups, serve the last KV copy rather than an empty shop */
+    }
+  }
   const raw = await env.OMDA.get(CATALOG_KEY);
   if (raw) {
     try { return normalizeCatalog(JSON.parse(raw)); } catch (e) { /* fall through */ }
@@ -181,7 +141,500 @@ function normalizeCatalog(cat) {
 
 async function putCatalog(env, cat) {
   cat.updated = new Date().toISOString();
+  if (dbOf(env)) {
+    await d1CatalogWrite(env, cat);
+    return;
+  }
   await env.OMDA.put(CATALOG_KEY, JSON.stringify(cat));
+}
+
+/* ===== PHASE 1 — shared cloud database (D1) + staff accounts =====
+   The shop's data (products, stock, orders, settings, staff accounts) lives in D1
+   tables, so every device reads the same rows. KV keeps blobs only: images, the
+   ad video, backup archives and rate-limit counters. */
+
+const SESSION_COOKIE = 'omda_sess';
+const SESSION_DAYS = 30;
+const ROLE_RANK = { admin: 4, manager: 3, staff: 2, cashier: 1, customer: 0 };
+const ROLE_LABEL = { admin: 'مدير النظام', manager: 'مسؤول المتجر', staff: 'موظف', cashier: 'كاشير', customer: 'عميل' };
+const dbOf = (env) => (env && env.OMDA_DB) || null;
+const roleRank = (r) => (ROLE_RANK[String(r || '')] === undefined ? -1 : ROLE_RANK[String(r)]);
+const roleAtLeast = (r, min) => roleRank(r) >= roleRank(min);
+const nowIso = () => new Date().toISOString();
+const nv = (v) => (v === null || typeof v === 'undefined' ? '\u0000' : String(v));
+
+async function runStmts(db, stmts) {
+  for (let i = 0; i < stmts.length; i += 80) await db.batch(stmts.slice(i, i + 80));
+}
+
+/* ---- settings (delivery, announcement, catalog meta) ---- */
+async function settingGet(env, k, fallback) {
+  const db = dbOf(env);
+  if (!db) {
+    const raw = await env.OMDA.get('setting:' + k);
+    try { return raw ? JSON.parse(raw) : fallback; } catch (e) { return fallback; }
+  }
+  const row = await db.prepare('SELECT v FROM settings WHERE k = ?').bind(k).first();
+  if (!row) return fallback;
+  try { return JSON.parse(row.v); } catch (e) { return fallback; }
+}
+
+async function settingSet(env, k, v) {
+  const db = dbOf(env);
+  if (!db) { await env.OMDA.put('setting:' + k, JSON.stringify(v)); return; }
+  await db.prepare('INSERT INTO settings (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v')
+    .bind(k, JSON.stringify(v)).run();
+}
+
+/* ---- catalogue: read a whole catalog object out of the tables ---- */
+async function d1Catalog(env, withCost) {
+  const db = dbOf(env);
+  const res = await db.batch([
+    db.prepare('SELECT * FROM products ORDER BY pos, name'),
+    db.prepare('SELECT product_id, u, p FROM product_units'),
+    db.prepare('SELECT * FROM brands ORDER BY name'),
+    db.prepare('SELECT * FROM categories ORDER BY pos, name'),
+    db.prepare("SELECT v FROM settings WHERE k = 'catalog_meta'"),
+  ]);
+  const prows = (res[0] && res[0].results) || [];
+  const urows = (res[1] && res[1].results) || [];
+  const brows = (res[2] && res[2].results) || [];
+  const crows = (res[3] && res[3].results) || [];
+  let meta = {};
+  const mrow = res[4] && res[4].results && res[4].results[0];
+  if (mrow) { try { meta = JSON.parse(mrow.v) || {}; } catch (e) { meta = {}; } }
+
+  const units = new Map();
+  for (const r of urows) {
+    if (!units.has(r.product_id)) units.set(r.product_id, []);
+    units.get(r.product_id).push({ u: r.u, p: Number(r.p) });
+  }
+
+  const products = prows.map((r) => {
+    const o = {
+      id: r.id,
+      name: r.name || '',
+      company: r.company || '',
+      size: r.size || '',
+      category: r.category || '',
+      unit: r.unit || 'قطعة',
+    };
+    o.price = (r.price === null || typeof r.price === 'undefined') ? null : Number(r.price);
+    if (r.stock !== null && typeof r.stock !== 'undefined') o.stock = Number(r.stock);
+    if (r.brand_id) o.brandId = r.brand_id;
+    if (r.sub) o.sub = r.sub;
+    if (withCost) {
+      if (r.buy !== null && typeof r.buy !== 'undefined') o.buy = Number(r.buy);
+      if (r.price_suggested) o.priceSuggested = true;
+    }
+    if (r.image) o.image = r.image;
+    if (r.note) o.note = r.note;
+    const us = units.get(r.id);
+    if (us && us.length) o.units = us;
+    return o;
+  });
+
+  const brands = brows.map((b) => {
+    const o = { id: b.id, name: b.name };
+    if (b.descr) o.desc = b.descr;
+    if (b.logo) o.logo = b.logo;
+    return o;
+  });
+
+  const categories = crows.map((c) => c.name);
+  const catImages = {};
+  for (const c of crows) if (c.image) catImages[c.name] = c.image;
+
+  const out = {
+    shop: meta.shop || {},
+    products: products,
+    categories: categories,
+    catImages: catImages,
+    brands: brands,
+  };
+  if (Array.isArray(meta.catsTree)) out.catsTree = meta.catsTree;
+  if (meta.catMap && typeof meta.catMap === 'object') out.catMap = meta.catMap;
+  if (meta.updated) out.updated = meta.updated;
+  return out;
+}
+
+/* ---- catalogue: write the catalog object back, touching only changed rows ---- */
+const PROD_COLS = ['name', 'company', 'brand_id', 'size', 'category', 'unit', 'price', 'buy', 'stock', 'image', 'note', 'sub', 'price_suggested', 'pos'];
+
+async function d1CatalogWrite(env, cat) {
+  const db = dbOf(env);
+  const res = await db.batch([
+    db.prepare('SELECT * FROM products'),
+    db.prepare('SELECT product_id, u, p FROM product_units'),
+    db.prepare('SELECT * FROM brands'),
+    db.prepare('SELECT * FROM categories'),
+  ]);
+  const curP = new Map(((res[0] && res[0].results) || []).map((r) => [r.id, r]));
+  const curU = new Map();
+  for (const r of (res[1] && res[1].results) || []) {
+    if (!curU.has(r.product_id)) curU.set(r.product_id, []);
+    curU.get(r.product_id).push({ u: r.u, p: Number(r.p) });
+  }
+  const curB = new Map(((res[2] && res[2].results) || []).map((r) => [r.id, r]));
+  const curC = new Map(((res[3] && res[3].results) || []).map((r) => [r.name, r]));
+
+  const stmts = [];
+  const ts = cat.updated || nowIso();
+
+  const seenP = new Set();
+  (cat.products || []).forEach((p, i) => {
+    const id = String(p.id);
+    if (seenP.has(id)) return;
+    seenP.add(id);
+    const old = curP.get(id);
+    const row = {
+      id: id,
+      name: String(p.name || '').slice(0, 120),
+      company: String(p.company || '').slice(0, 60),
+      brand_id: String(p.brandId || '').slice(0, 40),
+      size: String(p.size || '').slice(0, 60),
+      category: String(p.category || '').slice(0, 60),
+      unit: String(p.unit || 'قطعة').slice(0, 20) || 'قطعة',
+      price: (typeof p.price === 'number' && isFinite(p.price)) ? p.price : null,
+      buy: (typeof p.buy === 'number' && isFinite(p.buy)) ? p.buy : (old && old.buy !== null && typeof old.buy !== 'undefined' ? Number(old.buy) : null),
+      stock: (typeof p.stock === 'number' && isFinite(p.stock)) ? Math.floor(p.stock) : (old && old.stock !== null && typeof old.stock !== 'undefined' ? Number(old.stock) : null),
+      image: String(p.image || '').slice(0, 300),
+      note: String(p.note || '').slice(0, 200),
+      sub: String(p.sub || '').slice(0, 60),
+      price_suggested: p.priceSuggested ? 1 : 0,
+      pos: i,
+    };
+    const changed = !old || PROD_COLS.some((k) => nv(old[k]) !== nv(row[k]));
+    if (changed) {
+      stmts.push(db.prepare(
+        'INSERT INTO products (id,name,company,brand_id,size,category,unit,price,buy,stock,image,note,sub,price_suggested,pos,created_at,updated_at) ' +
+        'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ' +
+        'ON CONFLICT(id) DO UPDATE SET name=excluded.name, company=excluded.company, brand_id=excluded.brand_id, ' +
+        'size=excluded.size, category=excluded.category, unit=excluded.unit, price=excluded.price, buy=excluded.buy, ' +
+        'stock=excluded.stock, image=excluded.image, note=excluded.note, sub=excluded.sub, ' +
+        'price_suggested=excluded.price_suggested, pos=excluded.pos, updated_at=excluded.updated_at'
+      ).bind(row.id, row.name, row.company, row.brand_id, row.size, row.category, row.unit, row.price, row.buy,
+        row.stock, row.image, row.note, row.sub, row.price_suggested, row.pos, ts, ts));
+    }
+    const newUnits = Array.isArray(p.units) ? p.units.filter((u) => u && u.u).slice(0, 12).map((u) => ({ u: String(u.u).slice(0, 20), p: Number(u.p) || 0 })) : [];
+    const oldUnits = curU.get(id) || [];
+    if (changed || JSON.stringify(newUnits) !== JSON.stringify(oldUnits)) {
+      stmts.push(db.prepare('DELETE FROM product_units WHERE product_id = ?').bind(id));
+      for (const u of newUnits) {
+        stmts.push(db.prepare('INSERT INTO product_units (product_id, u, p) VALUES (?, ?, ?)').bind(id, u.u, u.p));
+      }
+    }
+  });
+  for (const id of curP.keys()) {
+    if (seenP.has(id)) continue;
+    stmts.push(db.prepare('DELETE FROM products WHERE id = ?').bind(id));
+    stmts.push(db.prepare('DELETE FROM product_units WHERE product_id = ?').bind(id));
+  }
+
+  const seenB = new Set();
+  for (const b of cat.brands || []) {
+    const id = String(b.id);
+    if (seenB.has(id)) continue;
+    seenB.add(id);
+    const row = { id: id, name: String(b.name || '').slice(0, 60), descr: String(b.desc || '').slice(0, 300), logo: String(b.logo || '').slice(0, 300) };
+    const old = curB.get(id);
+    if (old && nv(old.name) === nv(row.name) && nv(old.descr) === nv(row.descr) && nv(old.logo) === nv(row.logo)) continue;
+    stmts.push(db.prepare(
+      'INSERT INTO brands (id, name, descr, logo) VALUES (?,?,?,?) ' +
+      'ON CONFLICT(id) DO UPDATE SET name=excluded.name, descr=excluded.descr, logo=excluded.logo'
+    ).bind(row.id, row.name, row.descr, row.logo));
+  }
+  for (const id of curB.keys()) if (!seenB.has(id)) stmts.push(db.prepare('DELETE FROM brands WHERE id = ?').bind(id));
+
+  const seenC = new Set();
+  const cats = Array.isArray(cat.categories) ? cat.categories : [];
+  const imgs = cat.catImages && typeof cat.catImages === 'object' ? cat.catImages : {};
+  cats.forEach((name, i) => {
+    const nm = String(name).slice(0, 60);
+    if (seenC.has(nm)) return;
+    seenC.add(nm);
+    const image = String(imgs[nm] || '').slice(0, 300);
+    const old = curC.get(nm);
+    if (old && Number(old.pos) === i && nv(old.image) === nv(image)) return;
+    stmts.push(db.prepare(
+      'INSERT INTO categories (name, pos, image) VALUES (?,?,?) ' +
+      'ON CONFLICT(name) DO UPDATE SET pos=excluded.pos, image=excluded.image'
+    ).bind(nm, i, image));
+  });
+  for (const nm of curC.keys()) if (!seenC.has(nm)) stmts.push(db.prepare('DELETE FROM categories WHERE name = ?').bind(nm));
+
+  const meta = { shop: cat.shop || {}, updated: ts };
+  if (Array.isArray(cat.catsTree)) meta.catsTree = cat.catsTree;
+  if (cat.catMap && typeof cat.catMap === 'object') meta.catMap = cat.catMap;
+  stmts.push(db.prepare('INSERT INTO settings (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v')
+    .bind('catalog_meta', JSON.stringify(meta)));
+
+  await runStmts(db, stmts);
+  return stmts.length;
+}
+
+/* ---- orders ---- */
+const STATUSES_ORDER = ['جديد', 'مؤكد', 'جاهز للاستلام', 'تم التسليم', 'ملغي'];
+
+async function d1OrderGet(env, no) {
+  const db = dbOf(env);
+  const o = await db.prepare('SELECT * FROM orders WHERE no = ?').bind(String(no)).first();
+  if (!o) return null;
+  const items = await db.prepare('SELECT * FROM order_items WHERE no = ? ORDER BY pos').bind(String(no)).all();
+  let delivery = null;
+  if (o.delivery_json) { try { delivery = JSON.parse(o.delivery_json); } catch (e) { delivery = null; } }
+  const out = {
+    no: o.no,
+    ts: o.ts,
+    status: o.status,
+    items: ((items && items.results) || []).map((r) => ({
+      id: r.product_id, name: r.name, unit: r.unit, unitPrice: !!r.unit_price, price: r.price, qty: r.qty, line: r.line,
+    })),
+    total: Number(o.total) || 0,
+    subtotal: Number(o.subtotal) || 0,
+    delivery: delivery,
+    hasUnpriced: !!o.has_unpriced,
+    customer: { name: o.customer_name || '', notes: o.customer_notes || '' },
+  };
+  if (o.updated) out.updated = o.updated;
+  return out;
+}
+
+async function d1OrderList(env, limit) {
+  const db = dbOf(env);
+  const lim = Math.max(1, Math.min(200, Number(limit) || 50));
+  const rows = await db.prepare('SELECT no FROM orders ORDER BY ts DESC LIMIT ?').bind(lim).all();
+  const nos = ((rows && rows.results) || []).map((r) => r.no);
+  if (!nos.length) return [];
+  const inSql = nos.map(() => '?').join(',');
+  const full = await db.prepare('SELECT * FROM orders WHERE no IN (' + inSql + ')').bind(...nos).all();
+  const its = await db.prepare('SELECT * FROM order_items WHERE no IN (' + inSql + ') ORDER BY no, pos').bind(...nos).all();
+  const byNo = new Map();
+  for (const r of (its && its.results) || []) {
+    if (!byNo.has(r.no)) byNo.set(r.no, []);
+    byNo.get(r.no).push({ id: r.product_id, name: r.name, unit: r.unit, unitPrice: !!r.unit_price, price: r.price, qty: r.qty, line: r.line });
+  }
+  const out = [];
+  for (const no of nos) {
+    const o = ((full && full.results) || []).find((x) => x.no === no);
+    if (!o) continue;
+    let delivery = null;
+    if (o.delivery_json) { try { delivery = JSON.parse(o.delivery_json); } catch (e) { delivery = null; } }
+    const rec = {
+      no: o.no, ts: o.ts, status: o.status, items: byNo.get(no) || [],
+      total: Number(o.total) || 0, subtotal: Number(o.subtotal) || 0, delivery: delivery,
+      hasUnpriced: !!o.has_unpriced,
+      customer: { name: o.customer_name || '', notes: o.customer_notes || '' },
+    };
+    if (o.updated) rec.updated = o.updated;
+    out.push(rec);
+  }
+  return out;
+}
+
+async function d1OrderCounts(env) {
+  const db = dbOf(env);
+  const rows = await db.prepare('SELECT status, COUNT(*) AS n FROM orders GROUP BY status').all();
+  const counts = {};
+  for (const st of STATUSES_ORDER) counts[st] = 0;
+  for (const r of (rows && rows.results) || []) if (counts[r.status] !== undefined) counts[r.status] = Number(r.n) || 0;
+  return counts;
+}
+
+async function d1OrderInsert(env, order, userId) {
+  const db = dbOf(env);
+  const stmts = [];
+  stmts.push(db.prepare(
+    'INSERT INTO orders (no, ts, status, subtotal, total, delivery_json, customer_name, customer_notes, has_unpriced, updated, user_id) ' +
+    'VALUES (?,?,?,?,?,?,?,?,?,?,?)'
+  ).bind(order.no, order.ts, order.status, order.subtotal || 0, order.total || 0,
+    order.delivery ? JSON.stringify(order.delivery) : null,
+    (order.customer && order.customer.name) || '', (order.customer && order.customer.notes) || '',
+    order.hasUnpriced ? 1 : 0, order.ts, String(userId || '')));
+  (order.items || []).forEach((l, i) => {
+    stmts.push(db.prepare(
+      'INSERT INTO order_items (no, pos, product_id, name, unit, unit_price, price, qty, line) VALUES (?,?,?,?,?,?,?,?,?)'
+    ).bind(order.no, i, String(l.id || ''), String(l.name || ''), String(l.unit || ''),
+      l.unitPrice ? 1 : 0, (typeof l.price === 'number' ? l.price : null), Number(l.qty) || 0,
+      (typeof l.line === 'number' ? l.line : null)));
+  });
+  await runStmts(db, stmts);
+}
+
+async function d1StockMove(env, moves) {
+  const db = dbOf(env);
+  if (!moves || !moves.length) return;
+  const stmts = moves.slice(0, 200).map((m) => db.prepare(
+    'INSERT INTO stock_moves (ts, product_id, name, delta, reason, order_no, user_id) VALUES (?,?,?,?,?,?,?)'
+  ).bind(m.ts || nowIso(), String(m.id || ''), String(m.name || ''), Number(m.delta) || 0,
+    String(m.reason || ''), String(m.no || ''), String(m.userId || '')));
+  await runStmts(db, stmts);
+}
+
+/* ---- accounts ---- */
+async function sha256hex(s) {
+  const buf = await crypto.subtle.digest('SHA-256', enc.encode(String(s)));
+  return hex(buf);
+}
+
+function newSaltHex() {
+  return hex(crypto.getRandomValues(new Uint8Array(16)));
+}
+
+const publicUser = (u) => (u ? {
+  id: u.id, username: u.username, name: u.name || '', role: u.role, roleLabel: ROLE_LABEL[u.role] || u.role,
+  phone: u.phone || '', active: u.active === undefined ? true : !!u.active, mustChange: !!u.must_change,
+} : null);
+
+async function userByName(env, username) {
+  const db = dbOf(env);
+  if (!db) return null;
+  return db.prepare('SELECT * FROM users WHERE username = ? COLLATE NOCASE').bind(String(username)).first();
+}
+
+async function setPassword(env, userId, password) {
+  const db = dbOf(env);
+  const salt = newSaltHex();
+  const hash = await pbkdf2(password, salt, PBKDF2_ITER);
+  await db.prepare('UPDATE users SET pass_hash = ?, pass_salt = ?, iter = ?, must_change = 0 WHERE id = ?')
+    .bind(hash, salt, PBKDF2_ITER, userId).run();
+}
+
+async function createUser(env, spec, by) {
+  const db = dbOf(env);
+  const id = 'u' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  const salt = newSaltHex();
+  const hash = await pbkdf2(spec.password, salt, PBKDF2_ITER);
+  const role = ROLE_RANK[spec.role] === undefined || spec.role === 'customer' ? 'staff' : spec.role;
+  await db.prepare(
+    'INSERT INTO users (id, username, name, phone, role, pass_hash, pass_salt, iter, active, must_change, created_at, created_by) ' +
+    'VALUES (?,?,?,?,?,?,?,?,?,?,?,?)'
+  ).bind(id, String(spec.username).toLowerCase().slice(0, 60), String(spec.name || '').slice(0, 60),
+    String(spec.phone || '').slice(0, 30), role, hash, salt, PBKDF2_ITER, 1, spec.mustChange ? 1 : 0, nowIso(),
+    by ? by.username : '').run();
+  return db.prepare('SELECT * FROM users WHERE id = ?').bind(id).first();
+}
+
+async function meFromRequest(req, env) {
+  const db = dbOf(env);
+  if (!db) return null;
+  const token = cookies(req)[SESSION_COOKIE];
+  if (!token || token.length < 20) return null;
+  const th = await sha256hex(token);
+  const row = await db.prepare(
+    'SELECT s.expires_at, u.id, u.username, u.name, u.role, u.active, u.must_change FROM sessions s ' +
+    'JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?'
+  ).bind(th).first();
+  if (!row) return null;
+  if (Number(row.expires_at) < Math.floor(Date.now() / 1000)) {
+    try { await db.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(th).run(); } catch (e) { /* ignore */ }
+    return null;
+  }
+  if (!row.active) return null;
+  return { id: row.id, username: row.username, name: row.name, role: row.role, mustChange: !!row.must_change, tokenHash: th };
+}
+
+function sessionCookie(req, token, days) {
+  const secure = /^https:/i.test(req.url) ? '; Secure' : '';
+  return SESSION_COOKIE + '=' + token + '; Path=/; HttpOnly; SameSite=Lax' + secure + '; Max-Age=' + (days * 86400);
+}
+
+async function startSession(env, user, req, remember) {
+  const db = dbOf(env);
+  const token = hex(crypto.getRandomValues(new Uint8Array(32)));
+  const th = await sha256hex(token);
+  const days = remember ? SESSION_DAYS : 1;
+  const exp = Math.floor(Date.now() / 1000) + days * 86400;
+  await db.prepare('INSERT INTO sessions (token_hash, user_id, created_at, expires_at, ip, ua) VALUES (?,?,?,?,?,?)')
+    .bind(th, user.id, nowIso(), exp, String(req.headers.get('cf-connecting-ip') || '').slice(0, 60),
+      String(req.headers.get('user-agent') || '').slice(0, 200)).run();
+  return { token: token, cookie: sessionCookie(req, token, days), expires: exp };
+}
+
+async function audit(env, me, action, entity, entityId, detail) {
+  const db = dbOf(env);
+  if (!db) return;
+  try {
+    await db.prepare('INSERT INTO audit (ts, user_id, username, action, entity, entity_id, detail) VALUES (?,?,?,?,?,?,?)')
+      .bind(nowIso(), me ? String(me.id || '') : '', me ? String(me.username || '') : '', String(action || ''),
+        String(entity || ''), String(entityId || '').slice(0, 80), String(detail || '').slice(0, 300)).run();
+  } catch (e) { /* the audit trail must never break the action it records */ }
+}
+
+/* what each admin endpoint needs; anything not listed needs a manager */
+function requiredRole(path, method) {
+  if (path === '/api/admin/users' || path === '/api/admin/user') return 'admin';
+  if (path === '/api/admin/audit') return 'admin';
+  if (path === '/api/admin/migrate') return 'admin';
+  if (path === '/api/admin/backup' || path === '/api/admin/delete' || path === '/api/admin/restore' || path === '/api/admin/trash') return 'admin';
+  if (path === '/api/admin/price-approve') return 'admin';
+  if (path === '/api/admin/orders' || path === '/api/admin/order' || path === '/api/admin/stock') return 'cashier';
+  return 'manager';
+}
+
+/* a short password the admin can read out to a staff member; it must be changed on first login */
+function tempPassword() {
+  const abc = 'abcdefghjkmnpqrstuvwxyz23456789';
+  const rnd = crypto.getRandomValues(new Uint8Array(10));
+  let s = '';
+  for (let i = 0; i < rnd.length; i++) s += abc[rnd[i] % abc.length];
+  return s;
+}
+
+/* one-time copy of whatever the old KV version held (shop info, delivery, announcement,
+   orders). Runs on the first catalogue read after the upgrade, so nothing the shop had
+   is lost when the database takes over. Guarded by a settings row and a warm flag. */
+let KV_MIGRATED = false;
+async function d1AutoMigrate(env) {
+  const db = dbOf(env);
+  if (!db || KV_MIGRATED) return false;
+  try {
+    const flag = await db.prepare("SELECT v FROM settings WHERE k = 'kv_migrated'").first();
+    if (flag) { KV_MIGRATED = true; return false; }
+    const rawCat = await env.OMDA.get(CATALOG_KEY);
+    if (rawCat) {
+      try {
+        const cat = normalizeCatalog(JSON.parse(rawCat));
+        cat.updated = nowIso();
+        await d1CatalogWrite(env, cat);
+      } catch (e) { /* keep going: settings still matter */ }
+    }
+    const pairs = [['delivery', DELIVERY_KEY], ['announcement', ANN_KEY]];
+    for (const pair of pairs) {
+      const raw = await env.OMDA.get(pair[1]);
+      if (!raw) continue;
+      try {
+        const v = JSON.parse(raw);
+        if (v) await settingSet(env, pair[0], v);
+      } catch (e) { /* ignore a broken setting */ }
+    }
+    let idx = [];
+    try {
+      const rawIdx = await env.OMDA.get(ORDERS_KEY);
+      if (rawIdx) idx = JSON.parse(rawIdx) || [];
+    } catch (e) { idx = []; }
+    if (!Array.isArray(idx) || !idx.length) {
+      try {
+        const ls = await env.OMDA.list({ prefix: 'order:', limit: 500 });
+        idx = ((ls && ls.keys) || []).map((k) => String((k && k.name) || '').replace(/^order:/, '')).filter(Boolean);
+      } catch (e) { idx = []; }
+    }
+    for (const no of (Array.isArray(idx) ? idx : []).slice(0, 500)) {
+      const exists = await db.prepare('SELECT no FROM orders WHERE no = ?').bind(String(no)).first();
+      if (exists) continue;
+      let o = null;
+      try {
+        const raw = await env.OMDA.get('order:' + no);
+        o = raw ? JSON.parse(raw) : null;
+      } catch (e) { o = null; }
+      if (o) await d1OrderInsert(env, o, '');
+    }
+    await settingSet(env, 'kv_migrated', { at: nowIso() });
+    KV_MIGRATED = true;
+    return true;
+  } catch (e) {
+    return false;
+  }
 }
 
 const b64ToBytes = (b64) => {
@@ -234,9 +687,12 @@ function cleanProduct(p) {
 }
 
 async function getDelivery(env) {
-  const raw = await env.OMDA.get(DELIVERY_KEY);
   let d = null;
-  try { d = raw ? JSON.parse(raw) : null; } catch (e) { d = null; }
+  try { d = await settingGet(env, 'delivery', null); } catch (e) { d = null; }
+  if (!d) {
+    const raw = await env.OMDA.get(DELIVERY_KEY);
+    try { d = raw ? JSON.parse(raw) : null; } catch (e) { d = null; }
+  }
   d = d || {};
   return {
     enabled: !!d.enabled,
@@ -757,8 +1213,11 @@ export default {
       }
 
       if (path === '/api/products' && method === 'GET') {
-        const cat = await getCatalog(env, request);
-        return json(cat, 200, { 'cache-control': 'public, max-age=10' });
+        const wantCost = url.searchParams.get('full') === '1';
+        const me = wantCost ? await meFromRequest(request, env) : null;
+        if (wantCost && !me) return json({ ok: false, error: 'مش مسجل دخول' }, 401);
+        const cat = await getCatalog(env, request, { admin: !!(me && roleAtLeast(me.role, 'manager')) });
+        return json(cat, 200, { 'cache-control': wantCost ? 'no-store' : 'public, max-age=5' });
       }
 
       if (path === '/api/assist' && method === 'POST') {
@@ -832,9 +1291,12 @@ export default {
       }
 
       if (path === '/api/announcement' && method === 'GET') {
-        const raw = await env.OMDA.get(ANN_KEY);
         let a = null;
-        try { a = raw ? JSON.parse(raw) : null; } catch (e) { a = null; }
+        try { a = await settingGet(env, 'announcement', null); } catch (e) { a = null; }
+        if (!a) {
+          const raw = await env.OMDA.get(ANN_KEY);
+          try { a = raw ? JSON.parse(raw) : null; } catch (e) { a = null; }
+        }
         return json(a || { active: false }, 200, { 'cache-control': 'public, max-age=10' });
       }
 
@@ -891,7 +1353,13 @@ export default {
           total = round2(subtotal + delivFee);
         }
 
-        const seq = Number((await env.OMDA.get(COUNTER_KEY)) || 0) + 1;
+        let seq = 0;
+        if (dbOf(env)) {
+          const cr = await env.OMDA_DB.prepare("INSERT INTO counters (k, v) VALUES ('order', 1) ON CONFLICT(k) DO UPDATE SET v = v + 1 RETURNING v").first();
+          seq = Number(cr && cr.v) || 1;
+        } else {
+          seq = Number((await env.OMDA.get(COUNTER_KEY)) || 0) + 1;
+        }
         const no = 'OM-' + cairoStamp(Date.now()) + '-' + String(seq).padStart(4, '0');
         const order = {
           no,
@@ -908,7 +1376,7 @@ export default {
           },
         };
 
-        const log = await readJson(env, STOCKLOG_KEY, []);
+        const log = [];
         let stockChanged = false;
         for (const l of lines) {
           const p = byId.get(String(l.id));
@@ -922,61 +1390,124 @@ export default {
           }
         }
 
-        await env.OMDA.put(COUNTER_KEY, String(seq));
-        await env.OMDA.put('order:' + no, JSON.stringify(order));
-        const idx = await readJson(env, ORDERS_KEY, []);
-        idx.unshift(no);
-        await env.OMDA.put(ORDERS_KEY, JSON.stringify(idx.slice(0, 500)));
-        if (stockChanged) {
-          await putCatalog(env, cat);
-          await env.OMDA.put(STOCKLOG_KEY, JSON.stringify(log.slice(0, 300)));
+        if (dbOf(env)) {
+          await d1OrderInsert(env, order, '');
+          if (stockChanged) {
+            await putCatalog(env, cat);
+            await d1StockMove(env, log);
+          }
+        } else {
+          await env.OMDA.put(COUNTER_KEY, String(seq));
+          await env.OMDA.put('order:' + no, JSON.stringify(order));
+          const idx = await readJson(env, ORDERS_KEY, []);
+          idx.unshift(no);
+          await env.OMDA.put(ORDERS_KEY, JSON.stringify(idx.slice(0, 500)));
+          if (stockChanged) {
+            await putCatalog(env, cat);
+            await env.OMDA.put(STOCKLOG_KEY, JSON.stringify(log.slice(0, 300)));
+          }
         }
         return json({ ok: true, no, total, hasUnpriced });
       }
 
       if (path === '/api/session' && method === 'GET') {
-        const rec = await codeRecord(env);
-        return json({ ok: await authed(request, env), needsSetup: !rec });
+        const me = await meFromRequest(request, env);
+        let needsSetup = false;
+        const sdb = dbOf(env);
+        if (sdb) {
+          try {
+            const n = await sdb.prepare('SELECT COUNT(*) AS n FROM users').first();
+            needsSetup = !n || Number(n.n) === 0;
+          } catch (e) { needsSetup = false; }
+        }
+        return json({ ok: !!me, needsSetup: needsSetup, user: publicUser(me) });
+      }
+
+      if (path === '/api/me' && method === 'GET') {
+        const me = await meFromRequest(request, env);
+        return json({ ok: !!me, user: publicUser(me) });
       }
 
       if (path === '/api/setup' && method === 'POST') {
-        if (await codeRecord(env)) return json({ ok: false, error: 'الكود متحدد بالفعل' }, 409);
-        const body = await request.json().catch(() => ({}));
-        const code = String(body.code || '');
-        if (code.length < 6) return json({ ok: false, error: 'الكود لازم 6 خانات على الأقل' }, 400);
-        if (code.length > 64) return json({ ok: false, error: 'الكود طويل أوي' }, 400);
+        const db = dbOf(env);
+        if (!db) return json({ ok: false, error: 'قاعدة البيانات مش مربوطة' }, 500);
         const ip = request.headers.get('cf-connecting-ip') || 'unknown';
         if ((await bumpRate(env, 's:' + ip)) > 10) return json({ ok: false, error: 'محاولات كتير، استنى ربع ساعة' }, 429);
-        try {
-          await saveCode(env, code);
-        } catch (e) {
-          return json({ ok: false, error: 'حصلت مشكلة في حفظ الكود، جرّب تاني' }, 500);
-        }
-        const sess = await newSession(env);
-        return json({ ok: true }, 200, { 'set-cookie': cookieFor(sess) });
+        const n = await db.prepare('SELECT COUNT(*) AS n FROM users').first();
+        if (n && Number(n.n) > 0) return json({ ok: false, error: 'فيه حساب مدير بالفعل' }, 409);
+        const body = await request.json().catch(() => ({}));
+        const username = String(body.username || 'admin').trim().toLowerCase().slice(0, 60) || 'admin';
+        const password = String(body.password || '');
+        const name = String(body.name || 'مدير المحل').slice(0, 60);
+        if (!/^[a-z0-9._-]{3,60}$/.test(username)) return json({ ok: false, error: 'اسم المستخدم حروف إنجليزي وأرقام بس (3 حروف على الأقل)' }, 400);
+        if (password.length < 8) return json({ ok: false, error: 'كلمة السر لازم 8 حروف على الأقل' }, 400);
+        const user = await createUser(env, { username: username, password: password, name: name, role: 'admin' }, null);
+        const sess = await startSession(env, user, request, true);
+        await audit(env, { id: user.id, username: user.username }, 'setup', 'user', user.id, '');
+        return json({ ok: true, user: publicUser(user) }, 200, { 'set-cookie': sess.cookie });
       }
 
       if (path === '/api/login' && method === 'POST') {
+        const db = dbOf(env);
+        if (!db) return json({ ok: false, error: 'قاعدة البيانات مش مربوطة' }, 500);
         const body = await request.json().catch(() => ({}));
-        const code = String(body.code || '').trim();
-        if (!code) return json({ ok: false, error: 'اكتب الكود' }, 400);
-        if (!(await codeRecord(env))) return json({ ok: false, needsSetup: true, error: 'لسه مفيش كود متحدد' }, 409);
+        const username = String(body.username || body.user || '').trim().toLowerCase().slice(0, 60);
+        const password = String(body.password || '');
+        if (!username || !password) return json({ ok: false, error: 'اكتب اسم المستخدم وكلمة السر' }, 400);
         const ip = request.headers.get('cf-connecting-ip') || 'unknown';
-        if ((await bumpRate(env, 'l:' + ip)) > 5) return json({ ok: false, error: 'محاولات كتير، استنى ربع ساعة' }, 429);
-        if (!(await verifyCode(env, code))) return json({ ok: false, error: 'الكود غلط' }, 401);
-        return json({ ok: true }, 200, { 'set-cookie': cookieFor(await newSession(env)) });
+        const fails = Number((await env.OMDA.get('lu:' + username)) || 0);
+        if (fails >= 8) return json({ ok: false, error: 'محاولات كتير على الحساب ده، استنى ربع ساعة' }, 429);
+        const user = await userByName(env, username);
+        const hash = user ? await pbkdf2(password, user.pass_salt, user.iter || PBKDF2_ITER) : '';
+        if (!user || !user.active || !same(hash, user.pass_hash)) {
+          await bumpRate(env, 'lu:' + username);
+          await bumpRate(env, 'l:' + ip);
+          await audit(env, { id: '', username: username }, 'login.fail', 'user', user ? user.id : '', '');
+          return json({ ok: false, error: 'اسم المستخدم أو كلمة السر غلط' }, 401);
+        }
+        try { await env.OMDA.delete('lu:' + username); } catch (e) { /* ignore */ }
+        const sess = await startSession(env, user, request, body.remember !== false);
+        await db.prepare('UPDATE users SET last_login_at = ? WHERE id = ?').bind(nowIso(), user.id).run();
+        await audit(env, { id: user.id, username: user.username }, 'login', 'user', user.id, String(request.headers.get('user-agent') || '').slice(0, 120));
+        return json({ ok: true, user: publicUser(user) }, 200, { 'set-cookie': sess.cookie });
+      }
+
+      if (path === '/api/password' && method === 'POST') {
+        const db = dbOf(env);
+        const me = await meFromRequest(request, env);
+        if (!db || !me) return json({ ok: false, error: 'مش مسجل دخول' }, 401);
+        const body = await request.json().catch(() => ({}));
+        const cur = String(body.old || '');
+        const next = String(body.password || body.new || '');
+        if (next.length < 8) return json({ ok: false, error: 'كلمة السر الجديدة لازم 8 حروف على الأقل' }, 400);
+        const user = await db.prepare('SELECT * FROM users WHERE id = ?').bind(me.id).first();
+        if (!user) return json({ ok: false, error: 'الحساب مش موجود' }, 404);
+        if (!same(await pbkdf2(cur, user.pass_salt, user.iter || PBKDF2_ITER), user.pass_hash))
+          return json({ ok: false, error: 'كلمة السر الحالية غلط' }, 401);
+        await setPassword(env, me.id, next);
+        await db.prepare('DELETE FROM sessions WHERE user_id = ? AND token_hash <> ?').bind(me.id, me.tokenHash).run();
+        await audit(env, me, 'password.change', 'user', me.id, '');
+        return json({ ok: true });
       }
 
       if (path === '/api/logout' && method === 'POST') {
-        return json({ ok: true }, 200, { 'set-cookie': 'omda_admin=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0' });
+        const me = await meFromRequest(request, env);
+        const db = dbOf(env);
+        if (me && db) { try { await db.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(me.tokenHash).run(); } catch (e) { /* ignore */ } }
+        const secure = /^https:/i.test(request.url) ? '; Secure' : '';
+        return json({ ok: true }, 200, { 'set-cookie': SESSION_COOKIE + '=; Path=/; HttpOnly; SameSite=Lax' + secure + '; Max-Age=0' });
       }
 
       if (path.startsWith('/api/admin/')) {
-        if (!(await authed(request, env))) return json({ ok: false, error: 'مش مسجل دخول' }, 401);
+        const me = await meFromRequest(request, env);
+        if (!me) return json({ ok: false, error: 'مش مسجل دخول' }, 401);
+        const need = requiredRole(path, method);
+        if (!roleAtLeast(me.role, need)) return json({ ok: false, error: 'الحساب ده مالوش صلاحية للعملية دي — لازم ' + (ROLE_LABEL[need] || need) }, 403);
+        const db = dbOf(env);
 
         if (path === '/api/admin/product-images' && method === 'POST') {
           const body = await request.json().catch(() => ({}));
-          const cat = await getCatalog(env, request);
+          const cat = await getCatalog(env, request, { admin: true });
           const byId = new Map(cat.products.map((p) => [p.id, p]));
           let set = 0, cleared = 0;
           for (const it of (Array.isArray(body.set) ? body.set : []).slice(0, 40)) {
@@ -1000,7 +1531,7 @@ export default {
 
         if (path === '/api/admin/product' && method === 'POST') {
           const body = await request.json().catch(() => ({}));
-          const cat = await getCatalog(env, request);
+          const cat = await getCatalog(env, request, { admin: true });
           cat.products = Array.isArray(cat.products) ? cat.products : [];
           cat.categories = Array.isArray(cat.categories) ? cat.categories : [];
 
@@ -1048,7 +1579,7 @@ export default {
         if (path === '/api/admin/product' && method === 'DELETE') {
           const id = url.searchParams.get('id');
           if (!id) return json({ ok: false, error: 'مفيش id' }, 400);
-          const cat = await getCatalog(env, request);
+          const cat = await getCatalog(env, request, { admin: true });
           const at = cat.products.findIndex((p) => p.id === id);
           if (at < 0) return json({ ok: false, error: 'المنتج مش موجود' }, 404);
           const [gone] = cat.products.splice(at, 1);
@@ -1064,7 +1595,7 @@ export default {
           const rows = Array.isArray(body.rows) ? body.rows : [];
           if (!rows.length) return json({ ok: false, error: 'مفيش صفوف' }, 400);
           if (rows.length > 200) return json({ ok: false, error: 'أقصى عدد في الدفعة 200 صف' }, 400);
-          const cat = await getCatalog(env, request);
+          const cat = await getCatalog(env, request, { admin: true });
           cat.products = Array.isArray(cat.products) ? cat.products : [];
           cat.categories = Array.isArray(cat.categories) ? cat.categories : [];
           cat.brands = Array.isArray(cat.brands) ? cat.brands : [];
@@ -1133,7 +1664,7 @@ export default {
 
         if (path === '/api/admin/price-approve' && method === 'POST') {
           const body = await request.json().catch(() => ({}));
-          const cat = await getCatalog(env, request);
+          const cat = await getCatalog(env, request, { admin: true });
           cat.products = Array.isArray(cat.products) ? cat.products : [];
           let n = 0;
           if (body.all) {
@@ -1152,7 +1683,7 @@ export default {
           const body = await request.json().catch(() => ({}));
           const name = String(body.name || '').trim().slice(0, 60);
           if (!name) return json({ ok: false, error: 'اسم القسم مطلوب' }, 400);
-          const cat = await getCatalog(env, request);
+          const cat = await getCatalog(env, request, { admin: true });
           cat.categories = Array.isArray(cat.categories) ? cat.categories : [];
           cat.catImages = cat.catImages && typeof cat.catImages === 'object' ? cat.catImages : {};
           const at = cat.categories.indexOf(name);
@@ -1200,7 +1731,7 @@ export default {
 
         if (path === '/api/admin/cats' && method === 'POST') {
           const body = await request.json().catch(() => ({}));
-          const cat = await getCatalog(env, request);
+          const cat = await getCatalog(env, request, { admin: true });
           cat.catImages = cat.catImages && typeof cat.catImages === 'object' ? cat.catImages : {};
           if (Array.isArray(body.images)) {
             for (const it of body.images) {
@@ -1222,7 +1753,7 @@ export default {
 
         if (path === '/api/admin/brand' && method === 'POST') {
           const body = await request.json().catch(() => ({}));
-          const cat = await getCatalog(env, request);
+          const cat = await getCatalog(env, request, { admin: true });
           cat.brands = Array.isArray(cat.brands) ? cat.brands : [];
           const brand = cleanBrand(body.brand || {});
           if (!brand.name) return json({ ok: false, error: 'اسم الشركة مطلوب' }, 400);
@@ -1256,7 +1787,7 @@ export default {
         if (path === '/api/admin/brand' && method === 'DELETE') {
           const id = url.searchParams.get('id');
           if (!id) return json({ ok: false, error: 'مفيش id' }, 400);
-          const cat = await getCatalog(env, request);
+          const cat = await getCatalog(env, request, { admin: true });
           const at = (cat.brands || []).findIndex((b) => b.id === id);
           if (at < 0) return json({ ok: false, error: 'الشركة مش موجودة' }, 404);
           const used = (cat.products || []).filter((p) => p.brandId === id).length;
@@ -1301,10 +1832,14 @@ export default {
           if (a.link && !/^https?:\/\//i.test(a.link) && !/^wa\.me\//i.test(a.link))
             return json({ ok: false, error: 'اللينك لازم يبدأ بـ https://' }, 400);
           if (a.link && /^wa\.me\//i.test(a.link)) a.link = 'https://' + a.link;
-          const prevRaw = await env.OMDA.get(ANN_KEY);
           let prev = null;
-          try { prev = prevRaw ? JSON.parse(prevRaw) : null; } catch (e) {}
-          await env.OMDA.put(ANN_KEY, JSON.stringify(a));
+          try { prev = await settingGet(env, 'announcement', null); } catch (e) { prev = null; }
+          if (!prev) {
+            const prevRaw = await env.OMDA.get(ANN_KEY);
+            try { prev = prevRaw ? JSON.parse(prevRaw) : null; } catch (e) { prev = null; }
+          }
+          await settingSet(env, 'announcement', a);
+          await audit(env, me, 'announcement.set', 'setting', 'announcement', a.text.slice(0, 60));
           if (prev && prev.video && prev.video !== a.video) {
             try { await env.OMDA.delete('advideo:' + prev.video); } catch (e) {}
           }
@@ -1319,11 +1854,19 @@ export default {
             min: Math.max(0, Math.round((Number(body.min) || 0) * 100) / 100),
             note: String(body.note || '').trim().slice(0, 120),
           };
-          await env.OMDA.put(DELIVERY_KEY, JSON.stringify(d));
+          await settingSet(env, 'delivery', d);
+          await audit(env, me, 'delivery.update', 'setting', 'delivery', JSON.stringify(d));
           return json({ ok: true, delivery: d });
         }
 
         if (path === '/api/admin/orders' && method === 'GET') {
+          if (dbOf(env)) {
+            const lim = Math.max(1, Math.min(100, Number(url.searchParams.get('limit')) || 50));
+            const list = await d1OrderList(env, lim);
+            const counts = await d1OrderCounts(env);
+            const tot = await db.prepare('SELECT COUNT(*) AS n FROM orders').first();
+            return json({ ok: true, orders: list, total: Number((tot && tot.n) || 0), recovered: false, counts: counts, statuses: STATUSES });
+          }
           let idx = await readJson(env, ORDERS_KEY, []);
           let recovered = false;
           if (!Array.isArray(idx) || !idx.length) {
@@ -1352,7 +1895,7 @@ export default {
             return a;
           })();
           for (const o of all) if (counts[o.status] !== undefined) counts[o.status]++;
-          return json({ ok: true, orders: out, total: idx.length, recovered: recovered, counts, statuses: STATUSES });
+          return json({ ok: true, orders: out, total: idx.length, recovered: recovered, counts: counts, statuses: STATUSES });
         }
 
         if (path === '/api/admin/order' && method === 'POST') {
@@ -1361,6 +1904,41 @@ export default {
           const status = String(body.status || '').trim();
           if (!no) return json({ ok: false, error: 'رقم الطلب ناقص' }, 400);
           if (STATUSES.indexOf(status) < 0) return json({ ok: false, error: 'حالة غير معروفة' }, 400);
+          if (dbOf(env)) {
+            const order = await d1OrderGet(env, no);
+            if (!order) return json({ ok: false, error: 'الطلب مش موجود' }, 404);
+            if (order.status === status) return json({ ok: true, order: order });
+            const wasCancelled = order.status === 'ملغي';
+            const nowCancelled = status === 'ملغي';
+            if (wasCancelled !== nowCancelled) {
+              const cat = await getCatalog(env, request, { admin: true });
+              const list = Array.isArray(cat.products) ? cat.products : [];
+              const moves = [];
+              const sign = nowCancelled ? 1 : -1;
+              let changed = false;
+              for (const l of order.items || []) {
+                const p = list.find((x) => String(x.id) === String(l.id));
+                if (p && typeof p.stock === 'number' && isFinite(p.stock)) {
+                  const before = p.stock;
+                  p.stock = Math.max(0, before + sign * l.qty);
+                  if (p.stock !== before) {
+                    changed = true;
+                    moves.push({ ts: nowIso(), id: p.id, name: p.name, delta: p.stock - before, reason: nowCancelled ? 'cancel' : 'uncancel', no: no, userId: me.id });
+                  }
+                }
+              }
+              if (changed) {
+                await putCatalog(env, cat);
+                await d1StockMove(env, moves);
+              }
+            }
+            const upd = nowIso();
+            await db.prepare('UPDATE orders SET status = ?, updated = ? WHERE no = ?').bind(status, upd, no).run();
+            order.status = status;
+            order.updated = upd;
+            await audit(env, me, 'order.status', 'order', no, status);
+            return json({ ok: true, order: order });
+          }
           const order = await readJson(env, 'order:' + no, null);
           if (!order) return json({ ok: false, error: 'الطلب مش موجود' }, 404);
           if (order.status === status) return json({ ok: true, order });
@@ -1368,7 +1946,7 @@ export default {
           const wasCancelled = order.status === 'ملغي';
           const nowCancelled = status === 'ملغي';
           if (wasCancelled !== nowCancelled) {
-            const cat = await getCatalog(env, request);
+            const cat = await getCatalog(env, request, { admin: true });
             const list = Array.isArray(cat.products) ? cat.products : [];
             const log = await readJson(env, STOCKLOG_KEY, []);
             const sign = nowCancelled ? 1 : -1;
@@ -1399,13 +1977,15 @@ export default {
         }
 
         if (path === '/api/admin/announcement' && method === 'DELETE') {
+          await settingSet(env, 'announcement', null);
           await env.OMDA.delete(ANN_KEY);
+          await audit(env, me, 'announcement.clear', 'setting', 'announcement', '');
           return json({ ok: true, announcement: { active: false } });
         }
 
 
         if (path === '/api/admin/catalog-rev' && method === 'GET') {
-          const cat = await getCatalog(env, request);
+          const cat = await getCatalog(env, request, { admin: true });
           return json({
             ok: true,
             hash: await bdHash(cat),
@@ -1415,7 +1995,7 @@ export default {
 
         if (path === '/api/admin/backup' && method === 'POST') {
           const body = await request.json().catch(() => ({}));
-          const cat = await getCatalog(env, request);
+          const cat = await getCatalog(env, request, { admin: true });
           const hash = await bdHash(cat);
           const fresh = bdCheckFresh(cat, hash, body.expect);
           if (!fresh.ok) return json({ ok: false, code: fresh.code, error: fresh.error }, 409);
@@ -1463,7 +2043,7 @@ export default {
           const body = await request.json().catch(() => ({}));
           const c1 = bdCheckConfirm(body.confirm);
           if (!c1.ok) return json({ ok: false, code: c1.code, error: c1.error }, 400);
-          const cat = await getCatalog(env, request);
+          const cat = await getCatalog(env, request, { admin: true });
           const hash = await bdHash(cat);
           const guard = bdGuard(cat, body.scope);
           if (!guard.ok) return json({ ok: false, code: guard.code, error: guard.error }, 400);
@@ -1498,7 +2078,7 @@ export default {
           for (const mid of Object.keys(backup.media || {})) {
             await env.OMDA.put('img:' + mid, backup.media[mid]);
           }
-          const cat = await getCatalog(env, request);
+          const cat = await getCatalog(env, request, { admin: true });
           const before = await bdHash(cat);
           const back = bdApplyRestore(cat, backup);
           await putCatalog(env, cat);
@@ -1536,16 +2116,165 @@ export default {
         }
 
         if (path === '/api/admin/code' && method === 'POST') {
+          return json({ ok: false, error: 'الكود الواحد اتلغى — بقى لكل موظف حسابه. غيّر كلمة السر من «تغيير كلمة السر».' }, 410);
+        }
+
+        if (path === '/api/admin/users' && method === 'GET') {
+          const rows = await db.prepare('SELECT id, username, name, phone, role, active, must_change, created_at, last_login_at FROM users ORDER BY created_at').all();
+          return json({
+            ok: true,
+            users: ((rows && rows.results) || []).map((r) => ({
+              id: r.id, username: r.username, name: r.name || '', phone: r.phone || '', role: r.role,
+              roleLabel: ROLE_LABEL[r.role] || r.role, active: !!r.active, mustChange: !!r.must_change,
+              createdAt: r.created_at, lastLogin: r.last_login_at || '',
+            })),
+            roles: Object.keys(ROLE_LABEL).filter((r) => r !== 'customer').map((r) => ({ id: r, label: ROLE_LABEL[r] })),
+          });
+        }
+
+        if (path === '/api/admin/users' && method === 'POST') {
           const body = await request.json().catch(() => ({}));
-          const oldCode = String(body.old || '');
-          const code = String(body.code || '');
-          const ip = request.headers.get('cf-connecting-ip') || 'unknown';
-          if ((await bumpRate(env, 'c:' + ip)) > 10) return json({ ok: false, error: 'محاولات كتير، استنى ربع ساعة' }, 429);
-          if (!(await verifyCode(env, oldCode))) return json({ ok: false, error: 'الكود القديم غلط' }, 401);
-          if (code.length < 6) return json({ ok: false, error: 'الكود الجديد لازم 6 خانات على الأقل' }, 400);
-          if (code.length > 64) return json({ ok: false, error: 'الكود طويل أوي' }, 400);
-          await saveCode(env, code);
-          return json({ ok: true }, 200, { 'set-cookie': cookieFor(await newSession(env)) });
+          const username = String(body.username || '').trim().toLowerCase().slice(0, 60);
+          const name = String(body.name || '').trim().slice(0, 60);
+          const phone = String(body.phone || '').trim().slice(0, 30);
+          const role = String(body.role || 'staff').trim();
+          let password = String(body.password || '');
+          if (!/^[a-z0-9._-]{3,60}$/.test(username)) return json({ ok: false, error: 'اسم المستخدم حروف إنجليزي وأرقام بس (3 حروف على الأقل)' }, 400);
+          if (!name) return json({ ok: false, error: 'اكتب اسم الموظف' }, 400);
+          if (ROLE_RANK[role] === undefined || role === 'customer') return json({ ok: false, error: 'صلاحية غير معروفة' }, 400);
+          let temp = '';
+          if (!password) { temp = tempPassword(); password = temp; }
+          if (password.length < 8) return json({ ok: false, error: 'كلمة السر لازم 8 حروف على الأقل' }, 400);
+          const exists = await userByName(env, username);
+          if (exists) return json({ ok: false, error: 'اسم المستخدم ده متاخد' }, 409);
+          const user = await createUser(env, { username: username, name: name, phone: phone, role: role, password: password, mustChange: !!temp }, me);
+          await audit(env, me, 'user.create', 'user', user.id, username + ' ' + role);
+          return json({ ok: true, user: publicUser(user), tempPassword: temp });
+        }
+
+        if (path === '/api/admin/user' && method === 'POST') {
+          const body = await request.json().catch(() => ({}));
+          const id = String(body.id || '').trim();
+          if (!id) return json({ ok: false, error: 'مفيش مستخدم' }, 400);
+          const user = await db.prepare('SELECT * FROM users WHERE id = ?').bind(id).first();
+          if (!user) return json({ ok: false, error: 'المستخدم مش موجود' }, 404);
+          const changes = [];
+          if (typeof body.name === 'string' && body.name.trim()) {
+            await db.prepare('UPDATE users SET name = ? WHERE id = ?').bind(body.name.trim().slice(0, 60), id).run();
+            changes.push('name');
+          }
+          if (typeof body.phone === 'string') {
+            await db.prepare('UPDATE users SET phone = ? WHERE id = ?').bind(body.phone.trim().slice(0, 30), id).run();
+            changes.push('phone');
+          }
+          if (body.role) {
+            const role = String(body.role).trim();
+            if (ROLE_RANK[role] === undefined || role === 'customer') return json({ ok: false, error: 'صلاحية غير معروفة' }, 400);
+            if (user.role === 'admin' && role !== 'admin') {
+              const admins = await db.prepare("SELECT COUNT(*) AS n FROM users WHERE role = 'admin' AND active = 1").first();
+              if (Number((admins && admins.n) || 0) <= 1) return json({ ok: false, error: 'لازم يفضل مدير واحد على الأقل' }, 400);
+            }
+            await db.prepare('UPDATE users SET role = ? WHERE id = ?').bind(role, id).run();
+            changes.push('role:' + role);
+          }
+          if (typeof body.active !== 'undefined') {
+            const active = body.active ? 1 : 0;
+            if (user.role === 'admin' && !active) {
+              const admins = await db.prepare("SELECT COUNT(*) AS n FROM users WHERE role = 'admin' AND active = 1").first();
+              if (Number((admins && admins.n) || 0) <= 1) return json({ ok: false, error: 'مش هينفع تقفل حساب المدير الوحيد' }, 400);
+            }
+            if (user.id === me.id && !active) return json({ ok: false, error: 'مش هينفع تقفل حسابك انت' }, 400);
+            await db.prepare('UPDATE users SET active = ? WHERE id = ?').bind(active, id).run();
+            if (!active) await db.prepare('DELETE FROM sessions WHERE user_id = ?').bind(id).run();
+            changes.push(active ? 'active' : 'disabled');
+          }
+          let temp = '';
+          if (body.resetPassword) {
+            temp = tempPassword();
+            await setPassword(env, id, temp);
+            await db.prepare('UPDATE users SET must_change = 1 WHERE id = ?').bind(id).run();
+            await db.prepare('DELETE FROM sessions WHERE user_id = ?').bind(id).run();
+            changes.push('password-reset');
+          }
+          if (body.password) {
+            const pw = String(body.password);
+            if (pw.length < 8) return json({ ok: false, error: 'كلمة السر لازم 8 حروف على الأقل' }, 400);
+            await setPassword(env, id, pw);
+            changes.push('password');
+          }
+          await audit(env, me, 'user.update', 'user', id, changes.join(','));
+          const fresh = await db.prepare('SELECT * FROM users WHERE id = ?').bind(id).first();
+          return json({ ok: true, user: publicUser(fresh), tempPassword: temp });
+        }
+
+        if (path === '/api/admin/audit' && method === 'GET') {
+          const lim = Math.max(1, Math.min(200, Number(url.searchParams.get('limit')) || 60));
+          const rows = await db.prepare('SELECT * FROM audit ORDER BY id DESC LIMIT ?').bind(lim).all();
+          return json({
+            ok: true,
+            entries: ((rows && rows.results) || []).map((r) => ({
+              ts: r.ts, user: r.username || '', action: r.action, entity: r.entity || '',
+              entityId: r.entity_id || '', detail: r.detail || '',
+            })),
+          });
+        }
+
+        if (path === '/api/admin/migrate' && method === 'POST') {
+          const body = await request.json().catch(() => ({}));
+          const force = !!body.force;
+          const out = { products: 0, brands: 0, categories: 0, orders: 0, settings: 0, note: '' };
+          const curP = await db.prepare('SELECT COUNT(*) AS n FROM products').first();
+          const haveProducts = Number((curP && curP.n) || 0);
+          const rawCat = await env.OMDA.get(CATALOG_KEY);
+          if (rawCat && (force || !haveProducts)) {
+            let kvcat = null;
+            try { kvcat = JSON.parse(rawCat); } catch (e) { kvcat = null; }
+            if (kvcat) {
+              const cat = normalizeCatalog(kvcat);
+              cat.updated = nowIso();
+              await d1CatalogWrite(env, cat);
+              out.products = (cat.products || []).length;
+              out.brands = (cat.brands || []).length;
+              out.categories = (cat.categories || []).length;
+            }
+          } else if (!rawCat) {
+            out.note = 'مفيش كتالوج قديم في KV';
+          } else {
+            out.note = 'قاعدة البيانات فيها منتجات بالفعل — استخدم force لو عايز تنقل تاني';
+          }
+          const settingsMap = [['delivery', DELIVERY_KEY], ['announcement', ANN_KEY]];
+          for (const pair of settingsMap) {
+            const raw = await env.OMDA.get(pair[1]);
+            if (!raw) continue;
+            let v = null;
+            try { v = JSON.parse(raw); } catch (e) { v = null; }
+            if (!v) continue;
+            const already = await settingGet(env, pair[0], null);
+            if (already && !force) continue;
+            await settingSet(env, pair[0], v);
+            out.settings++;
+          }
+          let idx = await readJson(env, ORDERS_KEY, []);
+          if (!Array.isArray(idx) || !idx.length) {
+            try {
+              const ls = await env.OMDA.list({ prefix: 'order:', limit: 500 });
+              idx = ((ls && ls.keys) || []).map((k) => String((k && k.name) || '').replace(/^order:/, '')).filter(Boolean);
+            } catch (e) { idx = []; }
+          }
+          for (const no of (Array.isArray(idx) ? idx : []).slice(0, 500)) {
+            const exists = await db.prepare('SELECT no FROM orders WHERE no = ?').bind(String(no)).first();
+            if (exists && !force) continue;
+            const o = await readJson(env, 'order:' + no, null);
+            if (!o) continue;
+            if (exists) {
+              await db.prepare('DELETE FROM order_items WHERE no = ?').bind(String(no)).run();
+              await db.prepare('DELETE FROM orders WHERE no = ?').bind(String(no)).run();
+            }
+            await d1OrderInsert(env, o, '');
+            out.orders++;
+          }
+          await audit(env, me, 'migrate.kv', 'system', '', JSON.stringify(out));
+          return json({ ok: true, migrated: out });
         }
 
         return json({ ok: false, error: 'مش معروف' }, 404);
