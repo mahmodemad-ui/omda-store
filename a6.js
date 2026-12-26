@@ -144,16 +144,13 @@ function coBack() { coCollect(); CO.step = Math.max(1, CO.step - 1); renderCheck
 async function submitOrder() {
   const t = cartTotals(); if (!t.ids.length) return;
   const btn = $('coSend'); if (btn) { btn.disabled = true; btn.textContent = 'بنسجل الطلب...'; }
-  const parts = [];
-  if (CO.phone) parts.push('هاتف: ' + CO.phone);
-  if (CO.address) parts.push('العنوان: ' + CO.address);
-  if (CO.note) parts.push('ملاحظات: ' + CO.note);
-  parts.push('الدفع: ' + CO.pay);
-  const notes = parts.join(' • ').slice(0, 300);
   const payload = {
     items: t.ids.map((i) => { const l = lineOf(i); return { id: l ? l.p.id : i, qty: cart[i], u: (l && l.u) ? l.u.u : '' }; }),
     name: CO.name,
-    notes: notes
+    phone: CO.phone,
+    address: CO.address,
+    pay: CO.pay,
+    notes: CO.note
   };
   let no = '', err = '';
   try {

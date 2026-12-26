@@ -18,7 +18,7 @@
 // POST /api/admin/category      {name} | {name, remove:true}
 // POST /api/admin/announcement  {text, link, active, until}
 // DELETE /api/admin/announcement
-// POST /api/order               {items:[{id,qty}], name, notes} -> {no, total}
+// POST /api/order               {items:[{id,qty}], name, phone, address, pay, notes} -> {no, total}
 // GET  /api/admin/orders        list
 // POST /api/admin/order         {no, status}
 // GET  /img/<id>                stored image
@@ -40,6 +40,8 @@ async function readJson(env, key, fallback) {
 }
 
 const round2 = (n) => Math.round(n * 100) / 100;
+/* phone as dialled: digits and a leading + only */
+const cleanPhone = (v) => String(v || '').replace(/[^0-9+]/g, '').slice(0, 20);
 
 function cairoStamp(ts) {
   const p = new Intl.DateTimeFormat('en-GB', { timeZone: 'Africa/Cairo', month: '2-digit', day: '2-digit' })
@@ -380,10 +382,26 @@ async function d1CatalogWrite(env, cat) {
 }
 
 /* ---- orders ---- */
+/* The phone, the address and the payment used to be glued into customer_notes,
+   so the panel had nothing to dial. They are real columns now. ALTER ... ADD
+   COLUMN is additive and harmless to repeat: a second run fails with
+   "duplicate column name", which we swallow. */
+let ORDER_COLS_READY = false;
+async function ensureOrderCols(env) {
+  if (ORDER_COLS_READY) return;
+  const db = dbOf(env);
+  if (!db) { ORDER_COLS_READY = true; return; }
+  for (const col of ['customer_phone', 'customer_address', 'customer_pay']) {
+    try { await db.prepare('ALTER TABLE orders ADD COLUMN ' + col + " TEXT DEFAULT ''").run(); } catch (e) { /* already there */ }
+  }
+  ORDER_COLS_READY = true;
+}
+
 const STATUSES_ORDER = ['جديد', 'مؤكد', 'جاهز للاستلام', 'تم التسليم', 'ملغي'];
 
 async function d1OrderGet(env, no) {
   const db = dbOf(env);
+  await ensureOrderCols(env);
   const o = await db.prepare('SELECT * FROM orders WHERE no = ?').bind(String(no)).first();
   if (!o) return null;
   const items = await db.prepare('SELECT * FROM order_items WHERE no = ? ORDER BY pos').bind(String(no)).all();
@@ -400,7 +418,13 @@ async function d1OrderGet(env, no) {
     subtotal: Number(o.subtotal) || 0,
     delivery: delivery,
     hasUnpriced: !!o.has_unpriced,
-    customer: { name: o.customer_name || '', notes: o.customer_notes || '' },
+    customer: {
+      name: o.customer_name || '',
+      phone: o.customer_phone || '',
+      address: o.customer_address || '',
+      pay: o.customer_pay || '',
+      notes: o.customer_notes || '',
+    },
   };
   if (o.updated) out.updated = o.updated;
   return out;
@@ -408,6 +432,7 @@ async function d1OrderGet(env, no) {
 
 async function d1OrderList(env, limit) {
   const db = dbOf(env);
+  await ensureOrderCols(env);
   const lim = Math.max(1, Math.min(200, Number(limit) || 50));
   const rows = await db.prepare('SELECT no FROM orders ORDER BY ts DESC LIMIT ?').bind(lim).all();
   const nos = ((rows && rows.results) || []).map((r) => r.no);
@@ -430,7 +455,13 @@ async function d1OrderList(env, limit) {
       no: o.no, ts: o.ts, status: o.status, items: byNo.get(no) || [],
       total: Number(o.total) || 0, subtotal: Number(o.subtotal) || 0, delivery: delivery,
       hasUnpriced: !!o.has_unpriced,
-      customer: { name: o.customer_name || '', notes: o.customer_notes || '' },
+      customer: {
+        name: o.customer_name || '',
+        phone: o.customer_phone || '',
+        address: o.customer_address || '',
+        pay: o.customer_pay || '',
+        notes: o.customer_notes || '',
+      },
     };
     if (o.updated) rec.updated = o.updated;
     out.push(rec);
@@ -449,14 +480,16 @@ async function d1OrderCounts(env) {
 
 async function d1OrderInsert(env, order, userId) {
   const db = dbOf(env);
+  await ensureOrderCols(env);
+  const cu = order.customer || {};
   const stmts = [];
   stmts.push(db.prepare(
-    'INSERT INTO orders (no, ts, status, subtotal, total, delivery_json, customer_name, customer_notes, has_unpriced, updated, user_id) ' +
-    'VALUES (?,?,?,?,?,?,?,?,?,?,?)'
+    'INSERT INTO orders (no, ts, status, subtotal, total, delivery_json, customer_name, customer_phone, customer_address, customer_pay, customer_notes, has_unpriced, updated, user_id) ' +
+    'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)'
   ).bind(order.no, order.ts, order.status, order.subtotal || 0, order.total || 0,
     order.delivery ? JSON.stringify(order.delivery) : null,
-    (order.customer && order.customer.name) || '', (order.customer && order.customer.notes) || '',
-    order.hasUnpriced ? 1 : 0, order.ts, String(userId || '')));
+    cu.name || '', cleanPhone(cu.phone), String(cu.address || '').slice(0, 200), String(cu.pay || '').slice(0, 40),
+    cu.notes || '', order.hasUnpriced ? 1 : 0, order.ts, String(userId || '')));
   (order.items || []).forEach((l, i) => {
     stmts.push(db.prepare(
       'INSERT INTO order_items (no, pos, product_id, name, unit, unit_price, price, qty, line) VALUES (?,?,?,?,?,?,?,?,?)'
@@ -920,6 +953,77 @@ function bdNewBatch() {
   return 'bk' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 }
 
+/* every order with its lines, for the archive; a read failure is reported, not hidden */
+async function bdLoadOrders(env) {
+  const out = [];
+  try {
+    const db = dbOf(env);
+    if (db) {
+      await ensureOrderCols(env);
+      const rows = await db.prepare('SELECT * FROM orders ORDER BY ts').all();
+      const its = await db.prepare('SELECT * FROM order_items ORDER BY no, pos').all();
+      const byNo = new Map();
+      for (const r of (its && its.results) || []) {
+        if (!byNo.has(r.no)) byNo.set(r.no, []);
+        byNo.get(r.no).push({ id: r.product_id, name: r.name, unit: r.unit, unitPrice: !!r.unit_price, price: r.price, qty: r.qty, line: r.line });
+      }
+      for (const o of (rows && rows.results) || []) {
+        let delivery = null;
+        if (o.delivery_json) { try { delivery = JSON.parse(o.delivery_json); } catch (e) { delivery = null; } }
+        const rec = {
+          no: o.no, ts: o.ts, status: o.status, items: byNo.get(o.no) || [],
+          total: Number(o.total) || 0, subtotal: Number(o.subtotal) || 0, delivery: delivery,
+          hasUnpriced: !!o.has_unpriced,
+          customer: {
+            name: o.customer_name || '', phone: o.customer_phone || '',
+            address: o.customer_address || '', pay: o.customer_pay || '', notes: o.customer_notes || '',
+          },
+        };
+        if (o.updated) rec.updated = o.updated;
+        out.push(rec);
+      }
+      return { orders: out, error: '' };
+    }
+    let idx = [];
+    try { idx = await readJson(env, ORDERS_KEY, []); } catch (e) { idx = []; }
+    if (!Array.isArray(idx) || !idx.length) {
+      try {
+        const ls = await env.OMDA.list({ prefix: 'order:', limit: 500 });
+        idx = ((ls && ls.keys) || []).map((k) => String((k && k.name) || '').replace(/^order:/, '')).filter(Boolean);
+      } catch (e) { idx = []; }
+    }
+    for (const no of (Array.isArray(idx) ? idx : []).slice(0, 1000)) {
+      const o = await readJson(env, 'order:' + no, null);
+      if (o) out.push(o);
+    }
+    return { orders: out, error: '' };
+  } catch (e) {
+    return { orders: [], error: String((e && e.message) || e).slice(0, 120) };
+  }
+}
+
+/* put back orders that are not in the database any more; never overwrites a live one */
+async function bdRestoreOrders(env, orders) {
+  if (!Array.isArray(orders) || !orders.length) return 0;
+  const db = dbOf(env);
+  let back = 0;
+  for (const o of orders.slice(0, 2000)) {
+    if (!o || !o.no) continue;
+    if (db) {
+      const has = await db.prepare('SELECT no FROM orders WHERE no = ?').bind(String(o.no)).first();
+      if (has) continue;
+      await d1OrderInsert(env, o, '');
+      back++;
+    } else {
+      const raw = await env.OMDA.get('order:' + o.no);
+      if (raw) continue;
+      await env.OMDA.put('order:' + o.no, JSON.stringify(o));
+      back++;
+    }
+  }
+  return back;
+}
+
 async function bdBuildArchive(env, cat, scope, hash) {
   const s = bdScope(cat, scope);
   const mediaMap = {};
@@ -930,6 +1034,10 @@ async function bdBuildArchive(env, cat, scope, hash) {
     } catch (e) { /* treat as missing */ }
   }
   const archive = bdArchive(cat, scope, mediaMap, hash);
+  const ord = await bdLoadOrders(env);
+  archive.orders = ord.orders;
+  archive.counts.orders = ord.orders.length;
+  if (ord.error) archive.ordersError = ord.error;
   if (archive.missingMedia.length) {
     return { error: 'فيه ' + archive.missingMedia.length + ' صورة مش موجودة في التخزين — مش هنمسح قبل ما النسخة تكتمل' };
   }
@@ -1426,6 +1534,9 @@ export default {
           hasUnpriced,
           customer: {
             name: String((body && body.name) || '').trim().slice(0, 60),
+            phone: cleanPhone(body && body.phone),
+            address: String((body && body.address) || '').trim().replace(/\s+/g, ' ').slice(0, 200),
+            pay: String((body && body.pay) || '').trim().slice(0, 40),
             notes: String((body && body.notes) || '').trim().slice(0, 300),
           },
         };
@@ -2144,8 +2255,10 @@ export default {
           const back = bdApplyRestore(cat, backup);
           await putCatalog(env, cat);
           const after = await bdHash(cat);
+          const ordersBack = await bdRestoreOrders(env, backup.orders);
+          if (ordersBack) await audit(env, me, 'restore.orders', 'order', '', String(ordersBack));
           return json({
-            ok: true, restored: back,
+            ok: true, restored: back, restoredOrders: ordersBack,
             hashBefore: before, hashAfter: after, expected: backup.hash || '',
             identical: !!backup.hash && after === backup.hash,
           });
@@ -2300,6 +2413,10 @@ export default {
       }
     } catch (e) {
       return json({ ok: false, error: 'خطأ في السيرفر: ' + (e && e.message ? e.message : e) }, 500);
+    }
+
+    if (path.indexOf('/api/') === 0) {
+      return json({ ok: false, error: 'المسار ده مش موجود', path: path }, 404);
     }
 
     return env.ASSETS.fetch(request);

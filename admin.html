@@ -25,6 +25,9 @@ button.ghost{background:#eef2f4;color:var(--ink)}
 button.mint{background:var(--mint);color:#06302a}
 button.danger{background:#fdeceb;color:var(--red)}
 button:disabled{opacity:.55}
+.lnkbtn{display:block;flex:1;text-align:center;padding:11px 12px;border-radius:10px;background:#eef2f4;color:var(--ink);text-decoration:none;font-weight:600;font-size:15px}
+.lnkbtn.call{background:#e8f6ef;color:#0b6b4a}
+.lnkbtn.wa{background:#e6f7ee;color:#075e54}
 .row{display:flex;gap:8px;align-items:center}
 .row>*{flex:1}
 .head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}
@@ -266,7 +269,7 @@ dialog{position:fixed;inset:0;margin:auto}
   <section id="tab-data" hidden>
     <div class="card">
       <h3 style="margin:0 0 6px">نسخة احتياطية</h3>
-      <div class="muted" style="margin-bottom:10px">بتاخد صورة كاملة للكتالوج ومعاها صور المنتجات. الملف بينفع ترجّع منه في أي وقت.</div>
+      <div class="muted" style="margin-bottom:10px">بتاخد صورة كاملة للكتالوج والطلبات ومعاها صور المنتجات. الملف بينفع ترجّع منه في أي وقت.</div>
       <button class="mint" id="bkFull" style="width:100%">نزّل نسخة كاملة</button>
       <div id="bkMsg" class="msg"></div>
     </div>
@@ -1481,7 +1484,7 @@ $('bkFull').onclick = async () => {
     a.download = 'omda-backup-' + r.batch + '.json';
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-    msg($('bkMsg'), 'النسخة اتنزلت: ' + r.archive.counts.products + ' منتج و' + r.archive.counts.media + ' صورة', 'ok');
+    msg($('bkMsg'), 'النسخة اتنزلت: ' + r.archive.counts.products + ' منتج، ' + r.archive.counts.media + ' صورة، ' + ((r.archive.counts && r.archive.counts.orders) || 0) + ' طلب', 'ok');
     bdBatches();
   } catch (e) { msg($('bkMsg'), e.message || 'النسخة فشلت'); }
   finally { $('bkFull').disabled = false; }
@@ -1500,7 +1503,7 @@ $('bkRestoreFile').onclick = async () => {
       body: JSON.stringify({ backup: backup }),
     });
     await bdAfterChange();
-    if (r.identical) msg($('bkRMsg'), 'رجعت زي ما كانت بالظبط ✓', 'ok');
+    if (r.identical) msg($('bkRMsg'), 'رجعت زي ما كانت بالظبط ✓' + (r.restoredOrders ? ' — و' + r.restoredOrders + ' طلب رجعوا' : ''), 'ok');
     else msg($('bkRMsg'), 'اترجعت بس البصمة مختلفة عن وقت النسخة — راجع الكتالوج');
   } catch (e) { msg($('bkRMsg'), e.message || 'الاسترجاع فشل'); }
   finally { $('bkRestoreFile').disabled = false; }
@@ -1517,7 +1520,7 @@ async function bdBatches() {
       const c = b.counts || {};
       const when = b.at ? String(b.at).slice(0, 16).replace('T', ' ') : '';
       return '<div class="item"><div class="t"><b>' + (b.batch || '') + '</b><span>' + when +
-        ' • ' + (c.products || 0) + ' منتج، ' + (c.brands || 0) + ' شركة، ' + (c.categories || 0) + ' قسم، ' + (c.media || 0) + ' صورة</span></div>' +
+        ' • ' + (c.products || 0) + ' منتج، ' + (c.brands || 0) + ' شركة، ' + (c.categories || 0) + ' قسم، ' + (c.media || 0) + ' صورة، ' + (c.orders || 0) + ' طلب</span></div>' +
         '<div class="acts"><button class="ghost" data-bkrestore="' + (b.batch || '') + '">رجّع</button>' +
         '<button class="ghost" data-bkdl="' + (b.batch || '') + '">نزّل</button></div></div>';
     }).join('');
@@ -1692,14 +1695,21 @@ async function loadOrders() {
     if (!list.length) { box.innerHTML = '<div class="card"><b>مفيش طلبات لسه</b><p class="muted" style="margin:6px 0 0">لما عميل يبعت طلب من المتجر هيظهر هنا.</p></div>'; return; }
     box.innerHTML = list.map((o) => {
       const items = (o.items || []).map((l) => '<div style="display:flex;justify-content:space-between;gap:8px;font-size:13px"><span>' + esc(l.name) + (l.unit ? ' (' + esc(l.unit) + ')' : '') + ' × ' + l.qty + '</span><b>' + (typeof l.line === 'number' ? money(l.line) : 'عند الطلب') + '</b></div>').join('');
+      const cu = o.customer || {};
+      const ph = String(cu.phone || '').replace(/[^0-9+]/g, '');
+      const waNum = ph.replace(/^\+/, '').replace(/^0/, '20');
       const st = ORD_STATUS.indexOf(o.status) < 0 ? ORD_STATUS[0] : o.status;
       const opts = ORD_STATUS.map((s) => '<option' + (s === st ? ' selected' : '') + '>' + s + '</option>').join('');
       return '<div class="card" style="margin-bottom:10px">' +
         '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><b>' + esc(o.no || '') + '</b><span class="muted">' + esc(String(o.ts || '').slice(0, 16).replace('T', ' ')) + '</span></div>' +
-        '<div class="muted" style="margin:4px 0 8px">' + esc((o.customer && o.customer.name) || 'من غير اسم') + '</div>' +
+        '<div class="muted" style="margin:4px 0 8px">' + esc(cu.name || 'من غير اسم') + '</div>' +
+        '<div style="display:flex;justify-content:space-between;gap:10px;font-size:14px;margin-bottom:4px"><span class="muted">الموبايل</span><b dir="ltr">' + (ph ? esc(cu.phone) : 'مش مكتوب') + '</b></div>' +
+        (cu.address ? '<div style="display:flex;justify-content:space-between;gap:10px;font-size:14px;margin-bottom:4px"><span class="muted">العنوان</span><b style="text-align:left">' + esc(cu.address) + '</b></div>' : '') +
+        (cu.pay ? '<div style="display:flex;justify-content:space-between;gap:10px;font-size:14px;margin-bottom:4px"><span class="muted">الدفع</span><b>' + esc(cu.pay) + '</b></div>' : '') +
+        (ph ? '<div class="row" style="margin:10px 0 4px"><a class="lnkbtn call" href="tel:' + esc(ph) + '">📞 اتصل</a><a class="lnkbtn wa" href="https://wa.me/' + esc(waNum) + '" target="_blank" rel="noopener">واتساب</a></div>' : '') +
         items +
         '<div style="display:flex;justify-content:space-between;margin-top:8px"><span>الإجمالي</span><b>' + money(o.total || 0) + (o.hasUnpriced ? ' + أصناف بسعر عند الطلب' : '') + '</b></div>' +
-        ((o.customer && o.customer.notes) ? '<div class="muted" style="margin-top:6px">ملاحظات: ' + esc(o.customer.notes) + '</div>' : '') +
+        (cu.notes ? '<div class="muted" style="margin-top:6px">ملاحظات: ' + esc(cu.notes) + '</div>' : '') +
         '<div class="row" style="margin-top:10px"><select data-ost="' + esc(o.no || '') + '">' + opts + '</select></div>' +
         '</div>';
     }).join('');
