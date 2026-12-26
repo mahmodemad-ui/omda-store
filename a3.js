@@ -1,3 +1,4 @@
+/* ===== a3.js · كروت المنتجات والصور ===== */
 let imgObs = null;
 function observeImages() {
   if (!('IntersectionObserver' in window)) {
@@ -23,7 +24,6 @@ function observeReveal() {
   document.querySelectorAll('.rv:not(.in)').forEach((e) => rvObs.observe(e));
 }
 
-/* ===== helpers for cards ===== */
 function sizeLabel(p) {
   const s = (p.size || '').trim();
   if (s && s !== 'مش مطبوع') return s;
@@ -35,17 +35,11 @@ function priceHTML(p) {
     const us = unitsOf(p).filter((u) => u.p > 0);
     if (us.length) {
       const mn = us.reduce((a, b) => (b.p < a.p ? b : a));
-      return '<div class="price">من ' + num(mn.p) + ' <small>جنيه / ' + esc(mn.u) + '</small></div>';
+      return '<div class="price">من ' + num(mn.p) + ' <small>' + esc(mn.u) + '</small></div>';
     }
     return '<div class="price ask">السعر عند الطلب</div>';
   }
-  const us2 = unitsOf(p).filter((u) => u.p > 0);
-  const tail = us2.length ? ' <small class="ufrom">+ ' + esc(us2.map((u) => u.u).join(' / ')) + '</small>' : '';
-  return '<div class="price">' + num(p.price) + ' <small>جنيه / ' + esc(unitLabel(p)) + '</small>' + tail + '</div>';
-}
-function phInitial(p) {
-  const s = String((p && (p.company || p.name)) || '').trim();
-  return (s.charAt(0) || '؟').toUpperCase();
+  return '<div class="price">' + num(p.price) + ' <small>ج.م</small></div>';
 }
 function phImageFor(p) {
   const b = brandById(p.brandId);
@@ -57,13 +51,22 @@ function phLabel(p) {
 }
 function phPlaceholder(p) {
   const src = phImageFor(p);
-  const tag = '<span class="phtag" style="position:absolute;top:8px;left:50%;transform:translateX(-50%);z-index:2;background:rgba(15,23,42,.62);color:#fff;font-size:10px;line-height:1;padding:3px 7px;border-radius:99px;white-space:nowrap;opacity:1">صورة مؤقتة</span>';
   if (src) {
-    return '<img class="phimg" src="' + esc(src) + '" alt="" loading="lazy" decoding="async" ' +
-      'style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain;padding:14%;background:#fff;opacity:1">' + tag;
+    return '<img src="' + esc(src) + '" alt="" loading="lazy" decoding="async" ' +
+      'style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain;padding:14%;background:#fff;opacity:1">';
   }
-  return '<div class="phn" aria-hidden="true" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:24px 14px 14px;' +
-    'background:linear-gradient(160deg,#e8f4fc,#f6fbff);color:#0284C7;font-weight:800;font-size:15px;line-height:1.4">' + esc(phLabel(p)) + '</div>' + tag;
+  return '<div aria-hidden="true" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:18px 12px;' +
+    'background:linear-gradient(160deg,#eaf2ff,#f7faff);color:#2F7BF5;font-weight:800;font-size:14px;line-height:1.4">' + esc(phLabel(p)) + '</div>';
+}
+function paintImg(el) {
+  const p = el && el.dataset && byId(el.dataset.pid); if (!p) return;
+  loadChunk(chunkOf(p)).then(() => {
+    const s = srcOf(p);
+    if (!s) { el.classList.add('in'); return; }
+    el.onload = () => el.classList.add('in');
+    el.src = s;
+    if (el.complete) el.classList.add('in');
+  });
 }
 function cardHTML(p) {
   const out = p.stock === 0;
@@ -74,18 +77,22 @@ function cardHTML(p) {
         ? '<div class="sk"></div><img data-pid="' + esc(p.id) + '" alt="' + esc(p.name) + '" loading="lazy" decoding="async">'
         : phPlaceholder(p)) +
       '<button class="fav' + (fav[p.id] ? ' on' : '') + '" data-fav="' + esc(p.id) + '" aria-label="مفضلة"><svg viewBox="0 0 24 24"><path d="M12 20s-7-4.4-7-9.3A4 4 0 0 1 12 8a4 4 0 0 1 7 2.7C19 15.6 12 20 12 20Z"/></svg></button>' +
-      '<span class="unit">' + esc(unitLabel(p)) + '</span>' +
+      (sz ? '<span class="unit">' + esc(sz) + '</span>' : '') +
       (out ? '<span class="out">نفد من المخزن</span>' : '') +
-      (sz ? '<span class="sz">' + esc(sz) + '</span>' : '') +
     '</div>' +
     '<div class="body">' +
-      priceHTML(p) +
       '<h4 class="nm">' + esc(p.name) + '</h4>' +
-      (out
-        ? '<button class="add off" data-reoffer="' + esc(p.id) + '">طلب إعادة توفير</button>'
-        : '<button class="add" data-a="+" data-id="' + esc(p.id) + '">إضافة إلى العربة</button>') +
+      '<div class="meta">' + esc([unitLabel(p), sz].filter(Boolean).join(' · ')) + '</div>' +
+      '<div class="row">' + priceHTML(p) +
+        (out
+          ? '<button class="addc off" data-reoffer="' + esc(p.id) + '" aria-label="طلب إعادة توفير"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg></button>'
+          : '<button class="addc" data-a="+" data-id="' + esc(p.id) + '" aria-label="أضف للسلة"><svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6h15l-1.6 8.2a2 2 0 0 1-2 1.6H9.2a2 2 0 0 1-2-1.6L5.4 4.6A1 1 0 0 0 4.4 4H3"/><circle cx="10" cy="20" r="1.4"/><circle cx="17.5" cy="20" r="1.4"/></svg></button>') +
+      '</div>' +
     '</div>' +
   '</article>';
 }
-
-/* ===== home ===== */
+function emptyCardHTML() {
+  return '<div class="empty"><div class="ic">🛍️</div><b>لسه مفيش منتجات معروضة</b>' +
+    '<p>أول ما نضيف الأصناف هتلاقيها هنا بالأسعار.</p>' +
+    '<a class="btn" href="' + wa('السلام عليكم، عايز أعرف المتجر فاتح امتى') + '" target="_blank" rel="noopener">كلّمنا على واتساب</a></div>';
+}

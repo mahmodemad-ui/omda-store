@@ -1,126 +1,97 @@
-const SLIDES = () => [
-  { t: '501 صنف في مكان واحد', s: 'مساحيق • مطهرات • ورقيات • عناية شخصية', cta: 'اتفرج على المنتجات', act: 'grid' },
-  { t: DELIV.enabled ? 'توصيل لحد باب البيت' : 'استلام من المحل فقط', s: DELIV.enabled ? ('رسوم التوصيل ' + num(DELIV.fee || 0) + ' جنيه • أقل طلب ' + num(DELIV.min || 0) + ' جنيه') : ((DATA.shop && DATA.shop.address) || 'الدبايبة • الشارع العمومي • بركة السبع'), cta: 'اطلب على واتساب', act: 'wa' },
-  { t: 'مش لاقي صنف؟', s: 'كلّمنا على واتساب ونشوفهولك', cta: 'كلّمنا دلوقتي', act: 'wa' }
+/* ===== a4.js · الرئيسية ===== */
+const TILE_COLORS = [
+  ['#E8F1FF', '#C9DEFF'], ['#E6F8EF', '#C3EEDA'], ['#FFF3E0', '#FFE0B2'],
+  ['#F1E9FF', '#DCCBFF'], ['#E7F7FA', '#C4EDF5'], ['#FFECEF', '#FFD0D9']
 ];
-function renderHome() {
-  if (!(DATA.products || []).length) {
-    $('view').innerHTML = '<section class="hero"><div class="slide"><h2>المتجر بيتجهز</h2>' +
-      '<p>بنضيف المنتجات والأسعار دلوقتي. لو محتاج حاجة النهاردة، كلمنا على واتساب وهنجهزهالك.</p>' +
-      '<button class="cta" data-hero="wa">كلّمنا على واتساب</button></div></section>' +
-      '<div class="empty"><div class="ic">🧴</div><b>لسه مفيش منتجات معروضة</b><p>أول ما نضيف الأصناف هتلاقيها هنا بالأسعار.</p>' +
-      '<a class="btn" href="' + wa('السلام عليكم، عايز أعرف المتجر فاتح امتى') + '" target="_blank" rel="noopener">كلّمنا على واتساب</a></div>';
-    wireHero();
-    return;
-  }
-  const qq = norm(term.trim());
-  if (qq) {
-    const list = DATA.products.filter((p) => norm(p.name + ' ' + (p.company || '') + ' ' + (p.category || '')).includes(qq));
-    let sh = '<div class="shead"><h3>نتايج البحث</h3><span class="more">' + list.length + ' منتج</span></div>';
-    sh += '<div class="grid" id="grid">' + list.map(cardHTML).join('') + '</div>';
-    if (!list.length) {
-      sh += '<div class="empty"><div class="ic">🔍</div><b>مفيش نتايج للبحث ده</b>' +
-        '<p>جرّب كلمة تانية، أو كلّمنا على واتساب ونشوفهولك.</p>' +
-        '<a class="btn" href="' + wa('السلام عليكم، بدور على صنف مش لاقيه في المتجر') + '" target="_blank" rel="noopener">كلّمنا على واتساب</a></div>';
-    }
-    $('view').innerHTML = sh;
-    observeImages(); observeReveal();
-    return;
-  }
-  const brands = (DATA.brands || []).slice().sort((a, b) => (b.count || 0) - (a.count || 0));
-  const counts = {};
-  DATA.products.forEach((p) => { if (p.brandId) counts[p.brandId] = (counts[p.brandId] || 0) + 1; });
-  brands.forEach((b) => { b.count = counts[b.id] || 0; });
-  const topBrands = brands.filter((b) => b.count > 0).concat(brands.filter((b) => !b.count && b.logo)).slice(0, 12);
-  const withLogos = brands.filter((b) => b.logo).sort((a, b) => ((b.count > 0) - (a.count > 0)) || (b.count - a.count)).slice(0, 40);
+function catIcon(name) {
+  const n = norm(name);
+  if (/مناديل|ورق|فوط/.test(n)) return '🧻';
+  if (/اكياس|شنط/.test(n)) return '🛍️';
+  if (/سائل|سوائل|جل/.test(n)) return '🧴';
+  if (/حفاض/.test(n)) return '🍼';
+  if (/مستحضر|تجميل|عناية|شامبو|صابون|مزيل|حلاق/.test(n)) return '💄';
+  if (/مقش|مساح|ممسح/.test(n)) return '🧹';
+  if (/سفنج|سلك|ليفه|مواعين/.test(n)) return '🧽';
+  if (/ادوات|تنظيف/.test(n)) return '🧼';
+  if (/مبيد|حشر/.test(n)) return '🪳';
+  if (/معطر|مطهر|منظف|كلور|مبيض|مسحوق/.test(n)) return '🧪';
+  if (/غسول|صحون/.test(n)) return '🍽️';
+  if (/منظم|اكسسوار/.test(n)) return '🗄️';
+  return '🏷️';
+}
 
+function heroHTML() {
+  const has = (DATA.products || []).length;
+  const tag = (DATA.shop && DATA.shop.tagline) || 'منظفات • مطهرات • ورقيات • عناية شخصية';
+  if (!has) {
+    return '<section class="hero"><span class="kicker">✨ جاي في السكة</span>' +
+      '<h1>المتجر بيتجهز</h1>' +
+      '<p>بنضيف المنتجات والأسعار دلوقتي. لو محتاج حاجة النهاردة، كلمنا على واتساب وهنجهزهالك.</p>' +
+      '<a class="cta" href="' + wa('السلام عليكم') + '" target="_blank" rel="noopener">كلّمنا على واتساب</a>' +
+      '<span class="house"><svg viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5"/><path d="M5.5 9.5V21h13V9.5"/><path d="M9.5 21v-6h5v6"/></svg></span>' +
+      '</section>';
+  }
+  const shots = (DATA.products || []).filter((p) => p.image).slice(0, 3);
+  return '<section class="hero"><span class="kicker">' + esc(tag) + '</span>' +
+    '<h1>' + esc((DATA.shop && DATA.shop.name) || 'محل العمدة للمنظفات') + '</h1>' +
+    '<p>كل حاجة البيت محتاجها في مكان واحد — أسعار واضحة وطلب في ثانية.</p>' +
+    '<button class="cta" data-goto="products">اتفرج على المنتجات <svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button>' +
+    (shots.length ? '<div class="shots">' + shots.map((p) => '<span><img data-pid="' + esc(p.id) + '" alt=""></span>').join('') + '</div>' : '') +
+    '</section>';
+}
+
+function tilesHTML() {
+  const cats = (DATA.categories || []).slice();
+  const counts = {};
+  (DATA.products || []).forEach((p) => { const n = p.sub || p.category || ''; if (n) counts[n] = (counts[n] || 0) + 1; });
+  let list = [];
+  if (cats.length) {
+    list = cats.map((n) => ({ n: n, c: counts[n] || 0 })).sort((a, b) => ((b.c > 0) - (a.c > 0)) || (b.c - a.c));
+  } else {
+    list = Object.keys(DATA.catImages || {}).map((n) => ({ n: n, c: 0, soon: true }));
+  }
+  if (!list.length) return '';
+  const shown = list.slice(0, 12);
+  const tiles = shown.map((t, i) => {
+    const col = TILE_COLORS[i % TILE_COLORS.length];
+    const img = (DATA.catImages || {})[t.n] || '';
+    return '<button class="tile' + (t.soon ? ' soon' : '') + '"' + (t.soon ? '' : ' data-c="' + esc(t.n) + '"') +
+      ' style="--t1:' + col[0] + ';--t2:' + col[1] + '">' +
+      '<span class="pl">' + (img ? '<img src="' + esc(img) + '" alt="" loading="lazy">' : '<span class="ic">' + catIcon(t.n) + '</span>') + '</span>' +
+      '<b>' + esc(t.n) + '</b>' +
+      '<small>' + (t.soon ? 'قريباً' : (t.c ? num(t.c) + ' صنف' : 'قريباً')) + '</small></button>';
+  }).join('');
+  return '<div class="shead"><h3><i>🗂️</i> الأقسام</h3><span class="more" data-goto="products">كل الأقسام <i>‹</i></span></div>' +
+    '<div class="tiles">' + tiles + '</div>';
+}
+
+function stripHTML() {
+  if (!ANN || !ANN.active || !ANN.text) return '';
+  return '<button class="strip" data-goto="offers"><span class="gift">🎁</span>' +
+    '<span class="tx"><b>عروض وخصومات</b><span>' + esc(ANN.text) + '</span></span>' +
+    (ANN.until ? '<span class="cd" data-until="' + esc(ANN.until) + '" data-compact="1">' + cdHTML(ANN.until, 1) + '</span>' : '<span class="more" style="color:#2A1F00;font-weight:900;font-size:12px">شوف ‹</span>') +
+    '</button>';
+}
+
+function renderHome() {
+  const products = DATA.products || [];
   let h = '';
   if (DATA.offline) h += '<div class="offbar">مفيش نت دلوقتي — اللي بتشوفه نسخة محفوظة. <button onclick="location.reload()">حدّث</button></div>';
-  h += '<section class="hero"><div class="track" id="heroTrack">' + SLIDES().map((s, i) =>
-    '<div class="slide' + (i % 2 ? ' alt' : '') + '"><h2>' + esc(s.t) + '</h2><p>' + esc(s.s) + '</p>' +
-    '<button class="cta" data-hero="' + s.act + '">' + esc(s.cta) + '</button></div>').join('') +
-    '</div><div class="dots" id="heroDots">' + SLIDES().map((_, i) => '<i' + (i ? '' : ' class="on"') + '></i>').join('') + '</div></section>';
-
-  if (topBrands.length) {
-    h += '<div class="shead"><h3>العلامات التجارية</h3><span class="more" data-gobrands="1">الكل <i>‹</i></span></div>';
-    h += '<div class="brands" id="brandRow">' +
-      '<button class="brand all' + (brand === '' ? ' on' : '') + '" data-brand=""><span class="c"><span>الكل</span></span><small>كل الماركات</small></button>' +
-      topBrands.map((b) => '<button class="brand' + (brand === b.id ? ' on' : '') + '" data-brand="' + esc(b.id) + '">' +
-        '<span class="c">' + (b.logo ? '<img src="' + esc(b.logo) + '" alt="" loading="lazy" onerror="this.remove()">' : '') + '<span>' + esc(b.name) + '</span></span>' +
-        '<small>' + esc(b.name) + '</small></button>').join('') +
-    '</div>';
+  h += heroHTML();
+  if (!products.length) {
+    h += tilesHTML();
+    h += emptyCardHTML();
+    $('view').innerHTML = h;
+    return;
   }
-
-  const cmap = DATA.catMap || {};
-  const mainOf = (p) => (p.sub ? (p.category || '') : ((cmap[p.id] && cmap[p.id][0]) || p.category || ''));
-  const subOf = (p) => p.sub || ((cmap[p.id] && cmap[p.id][1]) || '');
-  const catOf = (p) => p.sub || subOf(p) || p.category || '';
-  const catCount = (n) => DATA.products.filter((p) => catOf(p) === n).length;
-  const TREE = Array.isArray(DATA.catsTree) ? DATA.catsTree : null;
-  const tileHTML = (n, c) => {
-    let im = (DATA.catImages || {})[n] || '';
-    let lazy = '';
-    if (!im && c) {
-      const cands = DATA.products.filter((x) => catOf(x) === n && x.image);
-      const direct = cands.filter((x) => /^(https?:|\/img\/|data:)/.test(String(x.image)));
-      if (direct[0]) im = String(direct[0].image);
-      else if (cands[0]) lazy = cands[0].id;
-      if (!im && !lazy && cands[0]) { const b = brandById(cands[0].brandId); if (b && b.logo) im = b.logo; }
-    }
-    const inner = im ? '<img class="a" src="' + esc(im) + '" alt="" loading="lazy">' : (lazy ? '<img class="a" data-pid="' + esc(lazy) + '" alt="" loading="lazy">' : '<span class="ph">' + esc(n) + '</span>');
-    return '<button class="blob' + (c ? '' : ' soon') + '"' + (c ? ' data-c="' + esc(n) + '"' : '') + '><span class="b">' + inner + '</span><small>' + esc(n) + '</small>' + (c ? '' : '<em class="soonb">قريباً</em>') + '</button>';
-  };
-  h += '<div class="shead"><h3>الأقسام</h3><span class="more" data-gocats="1">الكل <i>‹</i></span></div>';
-  if (TREE && TREE.length) {
-    h += '<div class="cats2">' + TREE.map((g) => {
-      const subs = (g.subs || []).map((n) => ({ n: n, c: catCount(n) }));
-      const ordered = subs.filter((x) => x.c > 0).concat(subs.filter((x) => x.c === 0));
-      const tot = subs.reduce((x, y) => x + y.c, 0);
-      return '<div class="cgrp"><button class="cgh" data-c="' + esc(g.name) + '"><b>' + esc(g.name) + '</b><span>' + (tot ? num(tot) + ' صنف' : 'قريباً') + '</span></button>' +
-        '<div class="blobs">' + ordered.map((x) => tileHTML(x.n, x.c)).join('') + '</div></div>';
-    }).join('') + '</div>';
-  } else {
-    h += '<div class="shead"><h3>الأقسام</h3><span class="more" data-gocats="1">الكل <i>‹</i></span></div>';
-    h += '<div class="blobs">' + (DATA.categories || []).map((c) => {
-      const ps = DATA.products.filter((p) => p.category === c && p.image).slice(0, 2);
-      const im = (DATA.catImages || {})[c];
-      let inner = '';
-      if (im) inner += '<img class="a" src="' + esc(im) + '" alt="" loading="lazy">';
-      ps.forEach((p, i) => { inner += '<img class="' + (im ? 'b2' : (i ? 'b2' : 'a')) + '" data-pid="' + esc(p.id) + '" alt="" loading="lazy">'; });
-      if (!inner) inner = '<span class="ph">' + esc(c) + '</span>';
-      return '<button class="blob" data-c="' + esc(c) + '"><span class="b">' + inner + '</span><small>' + esc(c) + '</small></button>';
-    }).join('') + '</div>';
-  }
-
-  if (withLogos.length) {
-    h += '<div class="shead"><h3>استكشف بالعلامات التجارية</h3></div>';
-    h += '<div class="logos">' + withLogos.map((b) =>
-      '<button class="logo-chip" data-brand="' + esc(b.id) + '">' + (b.logo ? '<img src="' + esc(b.logo) + '" alt="" onerror="this.parentNode.classList.add(&quot;txt&quot;);this.remove()">' : '') + '<span>' + esc(b.name) + '</span></button>').join('') + '</div>';
-  }
-
-  const q = norm(term.trim());
-  const list = DATA.products.filter((p) => {
-    if (brand && p.brandId !== brand) return false;
-    if (cat !== 'الكل' && mainOf(p) !== cat && subOf(p) !== cat) return false;
-    if (q && !norm(p.name + ' ' + (p.company || '') + ' ' + (p.category || '')).includes(q)) return false;
-    return true;
-  });
-
-  const title = q ? 'نتايج البحث' : (brand ? (brandById(brand) || {}).name || 'منتجات' : (cat === 'الكل' ? 'كل المنتجات' : cat));
-  h += '<div class="shead"><h3>' + esc(title) + '</h3><span class="more">' + list.length + ' منتج</span></div>';
+  h += stripHTML();
+  h += tilesHTML();
+  const list = products.slice(0, 12);
+  h += '<div class="shead"><h3><i>🛒</i> منتجات المتجر</h3><span class="cnt">' + num(products.length) + ' منتج</span></div>';
   h += '<div class="grid" id="grid">' + list.map(cardHTML).join('') + '</div>';
-  if (!list.length) {
-    const bnm = brand ? ((brandById(brand) || {}).name || '') : '';
-    if (brand) {
-      h += '<div class="empty"><div class="ic">🏷️</div><b>لسه مفيش منتجات في الماركة دي</b>' +
-        '<p>' + (bnm ? 'ماركة ' + esc(bnm) + ' لسه فاضية. ' : '') + 'لو محتاج صنف منها، كلّمنا على واتساب ونشوفهولك.</p>' +
-        '<a class="btn" href="' + wa('السلام عليكم، عايز أعرف منتجات ماركة ' + bnm) + '" target="_blank" rel="noopener">كلّمنا على واتساب</a></div>';
-    } else {
-      h += '<div class="empty"><div class="ic">🔍</div><b>مفيش نتايج للبحث ده</b>' +
-        '<p>جرّب كلمة تانية، أو كلّمنا على واتساب ونشوفهولك.</p>' +
-        '<a class="btn" href="' + wa('السلام عليكم، بدور على صنف مش لاقيه في المتجر') + '" target="_blank" rel="noopener">كلّمنا على واتساب</a></div>';
-    }
+  if (products.length > list.length) {
+    h += '<div style="text-align:center;padding:10px 0 6px"><button class="pbtn" data-goto="products" style="max-width:230px;margin:0 auto">شوف كل المنتجات</button></div>';
   }
   $('view').innerHTML = h;
-  wireHero(); observeImages(); observeReveal();
+  observeImages(); observeReveal();
 }

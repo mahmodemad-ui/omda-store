@@ -1,32 +1,8 @@
 @import url("s1.css");
 @import url("s2.css");
 @import url("s3.css");
-@import url("s4.css");
-@import url("s5.css");
-@import url("s6.css");
-@import url("s7.css");
-@import url("s8.css");
-
-.cgrp { margin: 4px 0 16px; }
-.cgh { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; width: 100%; padding: 2px 4px 8px; background: none; border: 0; font: inherit; color: inherit; text-align: right; cursor: pointer; }
-.cgh b { font-size: 15px; font-weight: 800; }
-.cgh span { font-size: 12px; opacity: .6; }
-.blob.soon { opacity: .55; }
-.blob .soonb { display: block; font-style: normal; font-size: 10px; line-height: 1.4; opacity: .9; }
-
-.cats2 .blobs { padding: 2px 14px 10px; gap: 10px; }
-.cats2 .blob { width: 118px; }
-.cats2 .blob .b { width: 118px; height: 96px; border-radius: 16px; }
-.cats2 .blob .b img.a { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-.cats2 .blob small { height: 2.7em; overflow: hidden; }
-.cats2 .blob.soon .b { background: linear-gradient(140deg, #e2e8f0, #cbd5e1); }
-.cats2 .blob.soon .b .ph { color: #0369a1; }
 
 /* brand logo fallback: name shows if the logo file fails */
 .brand .c{position:relative;overflow:hidden}
-.brand .c img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;padding:8px;background:var(--card)}
 .logo-chip img + span{display:none}
 .logo-chip span{font-weight:800;font-size:12px;color:#0284C7}
-/* offline / cached-data notice */
-.offbar{margin:2px 14px 10px;padding:10px 12px;border-radius:14px;background:#FEF3C7;color:#92400E;font-size:12.5px;font-weight:700;display:flex;align-items:center;gap:8px;justify-content:space-between}
-.offbar button{background:#92400E;color:#fff;border:0;border-radius:10px;padding:7px 12px;font:inherit;font-weight:800;cursor:pointer}
