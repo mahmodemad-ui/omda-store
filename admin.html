@@ -486,8 +486,9 @@ function renderOffBar() {
       : 'مفيش نت — المنتجات والشركات اللي تضيفها دلوقتي بتتحفظ على الموبايل وتترفع لوحدها أول ما النت يرجع';
   } else if (n) {
     cls = failed ? 'err' : 'wait';
-    txt = (failed ? (failed + ' حاجة مش اترفعت — لسه محفوظة وهحاول تاني. ') : '')
-      + (n - failed) + ' حاجة مستنية الرفع على السيرفر…';
+    txt = failed && failed === n
+      ? (n === 1 ? 'حاجة واحدة مش اترفعت — لسه محفوظة على الموبايل، هحاول تاني.' : (n + ' حاجة مش اترفعت — لسه محفوظة على الموبايل، هحاول تاني.'))
+      : ((failed ? (failed + ' حاجة مش اترفعت — لسه محفوظة. ') : '') + (n - failed) + ' حاجة بتترفع على السيرفر…');
   } else if (OFF_MSG) {
     cls = 'wait';
     txt = OFF_MSG;
@@ -682,8 +683,6 @@ async function showApp() {
   $('setupView').hidden = true;
   $('appView').hidden = false;
   applyRole();
-  await loadCatalog();
-  await loadAnn();
   if (!OFF_INIT) {
     OFF_INIT = true;
     OmdaOffline.init();
@@ -695,6 +694,9 @@ async function showApp() {
     window.addEventListener('offline', () => refreshPending());
   }
   await refreshPending();
+  try { await loadCatalog(); }
+  catch (e) { offQueueMsg('مفيش نت ومفيش نسخة محفوظة من المنتجات على الجهاز ده.'); }
+  try { await loadAnn(); } catch (e) {}
   if (ME && ME.mustChange) {
     $('cdlgHint').textContent = 'الحساب ده لسه بكلمة سر مؤقتة — غيّرها دلوقتي.';
     msg($('cdlgMsg'), '', 'ok');

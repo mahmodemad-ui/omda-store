@@ -132,10 +132,16 @@
     });
   }
 
-  function runSync() {
+  function runSync(force) {
     var done = 0, failed = 0, stopped = '';
     return list().then(function (items) {
       if (!items.length) return { done: 0, failed: 0, stopped: 'empty' };
+      /* حاجة السيرفر رفضها 3 مرات مش بنعيد عليها لوحدنا تاني — بس لما هو يدوس «ارفع دلوقتي» */
+      if (!force) {
+        var retryable = items.filter(function (i) { return !(i.state === 'failed' && (i.attempts || 0) >= 3); });
+        if (!retryable.length) return { done: 0, failed: 0, stopped: 'waiting-for-tap' };
+        items = retryable;
+      }
       /* الشركات الأول عشان المنتج يلاقي شركته */
       var ordered = items.filter(function (i) { return i.kind === 'brand'; })
         .concat(items.filter(function (i) { return i.kind !== 'brand'; }));
@@ -184,7 +190,7 @@
     if (isOffline()) return Promise.resolve({ done: 0, failed: 0, stopped: 'offline' });
     if (syncing) return syncing;
     var go = function () {
-      syncing = runSync().then(function (r) { syncing = null; return r; }, function (e) {
+      syncing = runSync(!!opts.force).then(function (r) { syncing = null; return r; }, function (e) {
         syncing = null;
         return { done: 0, failed: 0, stopped: 'error', error: String(e && e.message || e) };
       });
