@@ -116,7 +116,7 @@ dialog{position:fixed;inset:0;margin:auto}
 
 <div id="setupView" class="wrap" hidden>
   <h1>أول حساب مدير</h1>
-  <p class="muted">دي أول مرة تتفتح اللوحة. اعمل حساب المدير بتاعك، وبعده تقدر تضيف حسابات للموظفين كل واحد بصلاحيته.</p>
+  <p class="muted">دي أول مرة تتفتح اللوحة. اكتب كود اللوحة القديم (اللي كنت بتدخل بيه قبل كده — بيتستخدم مرة واحدة بس)، وبعده اعمل حسابك: اسمك واسم المستخدم وكلمة سر تختارها انت.</p>
   <div class="card">
     <label for="suCode">كود اللوحة القديم</label>
     <input id="suCode" type="password" autocomplete="off" placeholder="الكود اللي كنت بتدخل بيه اللوحة">
@@ -1140,7 +1140,8 @@ async function loadStaff() {
     if (!list.length) { box.innerHTML = '<div class="card"><b>مفيش موظفين لسه</b></div>'; return; }
     box.innerHTML = list.map((u) => {
       const badge = u.active ? '<span style="color:#0f9d58">شغال</span>' : '<span style="color:#d93025">موقوف</span>';
-      const last = u.lastLogin ? ('آخر دخول: ' + esc(String(u.lastLogin).slice(0, 16).replace('T', ' '))) : 'لسه ما دخلش';
+      const stamp = esc(String(u.lastLogin || '').slice(0, 16).replace('T', ' '));
+      const last = u.lastLogin ? ('آخر دخول: <span dir="ltr">' + stamp + '</span>') : 'لسه ما دخلش';
       return '<div class="card" style="margin-bottom:10px">' +
         '<div style="display:flex;justify-content:space-between;gap:8px;align-items:center"><b>' + esc(u.name || u.username) + '</b>' + badge + '</div>' +
         '<div class="muted" style="margin:4px 0 8px">' + esc(u.username) + ' · ' + esc(u.roleLabel || u.role) + (u.phone ? (' · ' + esc(u.phone)) : '') + '</div>' +
