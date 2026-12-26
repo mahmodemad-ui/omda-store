@@ -193,5 +193,4 @@
 /* ===== reduced motion ===== */
 @media (prefers-reduced-motion:reduce){
   .page,.toast,.rv,.pc,.tile,.search .mic{transition:none!important;animation:none!important}
-  .page{transform:none}
 }
