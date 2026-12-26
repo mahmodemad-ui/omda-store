@@ -118,6 +118,9 @@ dialog{position:fixed;inset:0;margin:auto}
   <h1>أول حساب مدير</h1>
   <p class="muted">دي أول مرة تتفتح اللوحة. اعمل حساب المدير بتاعك، وبعده تقدر تضيف حسابات للموظفين كل واحد بصلاحيته.</p>
   <div class="card">
+    <label for="suCode">كود اللوحة القديم</label>
+    <input id="suCode" type="password" autocomplete="off" placeholder="الكود اللي كنت بتدخل بيه اللوحة">
+    <div style="height:10px"></div>
     <label for="suName">اسمك</label>
     <input id="suName" type="text" placeholder="محمود">
     <div style="height:10px"></div>
@@ -546,17 +549,19 @@ function showSetup() {
 }
 
 $('setupBtn').onclick = async () => {
+  const code = $('suCode').value.trim();
   const name = $('suName').value.trim();
   const user = $('suUser').value.trim().toLowerCase();
   const a = $('newCode').value;
   const b = $('newCode2').value;
+  if (!code) return msg($('setupMsg'), 'اكتب كود اللوحة القديم');
   if (!name) return msg($('setupMsg'), 'اكتب اسمك');
   if (!/^[a-z0-9._-]{3,60}$/.test(user)) return msg($('setupMsg'), 'اسم المستخدم حروف إنجليزي وأرقام بس (3 حروف على الأقل)');
   if (a.length < 8) return msg($('setupMsg'), 'كلمة السر لازم 8 حروف على الأقل');
   if (a !== b) return msg($('setupMsg'), 'كلمتين السر مش زي بعض');
   $('setupBtn').disabled = true;
   try {
-    const r = await api('/api/setup', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: user, password: a, name: name }) });
+    const r = await api('/api/setup', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: code, username: user, password: a, name: name }) });
     ME = r.user;
     $('setupView').hidden = true;
     await showApp();
