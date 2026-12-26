@@ -51,6 +51,14 @@ button:disabled{opacity:.55}
 .pill{display:inline-block;font-size:12px;padding:3px 8px;border-radius:999px;background:#eef2f4;color:var(--muted)}
 .pill.ok{background:#e6f8f2;color:#0a6b52}
 .pill.badge-low{background:#fff4e5;color:#8a5300}
+.pill.badge-off{background:#fff1e0;color:#8a4b00;border:1px solid #f3c98b}
+.offbar{display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap;
+  border-radius:12px;padding:10px 12px;margin-bottom:12px;font-size:14px;line-height:1.5;border:1px solid}
+.offbar.off{background:#fff8e6;border-color:#f0d18a;color:#6b4b00}
+.offbar.wait{background:#eef4ff;border-color:#bcd3ff;color:#123a7a}
+.offbar.err{background:#fdeceb;border-color:#f2c2bd;color:#8a2018}
+.offbar button{flex:0 0 auto;padding:8px 12px;font-size:14px;border-radius:9px}
+.item.pend{background:#fffdf5}
 dialog{border:0;border-radius:16px;padding:0;width:min(560px,94vw);max-height:92vh}
 dialog::backdrop{background:rgba(10,30,36,.5)}
 .dlg-in{padding:16px}
@@ -151,6 +159,7 @@ dialog{position:fixed;inset:0;margin:auto}
     <div class="headbtns"><span id="whoami" class="muted"></span><button class="ghost" id="codeBtn">كلمة السر</button></div>
     <button class="ghost" id="logoutBtn">خروج</button>
   </div>
+  <div id="offBar" class="offbar" hidden></div>
   <div class="tabs">
     <button data-tab="products" class="on">المنتجات</button>
     <button data-tab="cats">الأقسام</button>
@@ -408,6 +417,7 @@ dialog{position:fixed;inset:0;margin:auto}
 <script src="imgdata4.js"></script>
 <script src="imgdata5.js"></script>
 <script src="imgdata6.js"></script>
+<script src="offline.js"></script>
 <dialog id="bdlg">
   <div class="dlg-in">
     <div class="dlg-head"><b id="bdlgTitle">شركة جديدة</b><button type="button" class="close" id="bdlgClose">×</button></div>
@@ -447,7 +457,66 @@ dialog{position:fixed;inset:0;margin:auto}
 <script>
 const imgSrc = (k) => (window.OMDA_IMG && window.OMDA_IMG[k]) || k;
 const $ = (id) => document.getElementById(id);
-let CAT = {products:[], categories:[]}, editing = null, pendingImage = null, ANN_VIDEO = '';
+let CAT = {products:[], categories:[], brands:[]}, editing = null, pendingImage = null, ANN_VIDEO = '';
+let PEND = { products: [], brands: [] }, OFF_INIT = false, OFF_MSG = '';
+
+/* ===== الشغل من غير نت ===== */
+function offQueueMsg(t) { OFF_MSG = t || ''; renderOffBar(); }
+
+async function refreshPending() {
+  try { PEND = await OmdaOffline.pending(); }
+  catch (e) { PEND = { products: [], brands: [] }; }
+  renderOffBar();
+  try { renderProducts(); } catch (e) {}
+  try { renderBrands(); } catch (e) {}
+}
+
+function renderOffBar() {
+  const el = $('offBar');
+  if (!el) return;
+  const items = PEND.products.concat(PEND.brands);
+  const n = items.length;
+  const failed = items.filter((i) => i.state === 'failed').length;
+  const offline = OmdaOffline.isOffline();
+  let cls = '', txt = '';
+  if (offline) {
+    cls = 'off';
+    txt = n
+      ? ('مفيش نت — ' + n + ' حاجة محفوظة على الموبايل، هتترفع لوحدها أول ما النت يرجع')
+      : 'مفيش نت — المنتجات والشركات اللي تضيفها دلوقتي بتتحفظ على الموبايل وتترفع لوحدها أول ما النت يرجع';
+  } else if (n) {
+    cls = failed ? 'err' : 'wait';
+    txt = (failed ? (failed + ' حاجة مش اترفعت — لسه محفوظة وهحاول تاني. ') : '')
+      + (n - failed) + ' حاجة مستنية الرفع على السيرفر…';
+  } else if (OFF_MSG) {
+    cls = 'wait';
+    txt = OFF_MSG;
+  }
+  if (!txt) { el.hidden = true; el.innerHTML = ''; return; }
+  el.hidden = false;
+  el.className = 'offbar ' + cls;
+  el.innerHTML = '<span>' + esc(txt) + '</span>' + (n && !offline ? '<button class="ghost" id="offSync">ارفع دلوقتي</button>' : '');
+  const b = $('offSync');
+  if (b) b.onclick = async () => { b.disabled = true; try { await OmdaOffline.sync({ force: true }); } catch (e) {} await refreshPending(); };
+}
+
+async function queueProduct(p, img) {
+  const item = Object.assign({}, p, { id: OmdaOffline.newId('op') });
+  await OmdaOffline.add('product', item, img || null);
+  pendingImage = null;
+  if ($('dlg').open) $('dlg').close();
+  await refreshPending();
+  offQueueMsg('المنتج اتحفظ على الموبايل — هيترفع لوحده أول ما النت يرجع');
+}
+
+async function queueBrand(name, desc, logo) {
+  const item = { id: OmdaOffline.newId('ob'), name: name, desc: desc };
+  await OmdaOffline.add('brand', item, logo || null);
+  pendingLogo = null;
+  if ($('bdlg').open) $('bdlg').close();
+  await refreshPending();
+  offQueueMsg('الشركة اتحفظت على الموبايل — هتترفع لوحدها أول ما النت يرجع');
+}
 
 /* ===== وحدات البيع ===== */
 function unitRow(lab, price) {
@@ -535,9 +604,22 @@ function applyRole() {
 }
 
 async function boot() {
-  let s = null;
-  try { s = await api('/api/session'); } catch (e) {}
-  if (s && s.ok) { ME = s.user; return showApp(); }
+  let s = null, netErr = false;
+  try { s = await api('/api/session'); }
+  catch (e) { netErr = !!(e && (e.name === 'TypeError' || OmdaOffline.isOffline())); }
+  if (s && s.ok) {
+    ME = s.user;
+    try { localStorage.setItem('omda_me', JSON.stringify(ME)); } catch (e) {}
+    return showApp();
+  }
+  if (netErr) {
+    let cached = null;
+    try { cached = JSON.parse(localStorage.getItem('omda_me') || 'null'); } catch (e) {}
+    if (cached && cached.username) { ME = cached; return showApp(); }
+    $('loginView').hidden = false;
+    msg($('loginMsg'), 'مفيش نت — أول مرة تفتح اللوحة على الجهاز ده محتاجة نت عشان تدخل.');
+    return;
+  }
   if (s && s.needsSetup) return showSetup();
   $('loginView').hidden = false;
   const u = $('username');
@@ -602,6 +684,17 @@ async function showApp() {
   applyRole();
   await loadCatalog();
   await loadAnn();
+  if (!OFF_INIT) {
+    OFF_INIT = true;
+    OmdaOffline.init();
+    OmdaOffline.onChange(async (ev) => {
+      if (ev === 'synced') { OFF_MSG = ''; try { await loadCatalog(); } catch (e) {} }
+      await refreshPending();
+    });
+    window.addEventListener('online', () => refreshPending());
+    window.addEventListener('offline', () => refreshPending());
+  }
+  await refreshPending();
   if (ME && ME.mustChange) {
     $('cdlgHint').textContent = 'الحساب ده لسه بكلمة سر مؤقتة — غيّرها دلوقتي.';
     msg($('cdlgMsg'), '', 'ok');
@@ -610,7 +703,16 @@ async function showApp() {
 }
 
 async function loadCatalog() {
-  CAT = await api('/api/products?full=1');
+  let data = null;
+  try {
+    data = await api('/api/products?full=1');
+  } catch (e) {
+    const cached = await OmdaOffline.loadCatalog();
+    if (!cached) throw e;
+    data = cached;
+  }
+  CAT = data || {};
+  OmdaOffline.saveCatalog(CAT);
   CAT.products = CAT.products || [];
   CAT.categories = CAT.categories || [];
   CAT.brands = CAT.brands || [];
@@ -629,7 +731,11 @@ function brandName(id) {
 
 function fillBrands(cur) {
   const sel = $('f_brand');
-  const list = (CAT.brands || []).slice().sort((a, b) => a.name.localeCompare(b.name, 'ar'));
+  const seen = {};
+  const list = (CAT.brands || []).concat(PEND.brands.map((i) => i.payload)).filter((b) => {
+    if (!b || !b.id || seen[b.id]) return false;
+    seen[b.id] = 1; return true;
+  }).sort((a, b) => String(a.name).localeCompare(String(b.name), 'ar'));
   sel.innerHTML = '<option value="">بدون ماركة</option>' +
     list.map((b) => '<option value="' + esc(b.id) + '">' + esc(b.name) + '</option>').join('') +
     '<option value="__new">+ شركة جديدة…</option>';
@@ -642,14 +748,30 @@ function renderBrands() {
   const list = (CAT.brands || []).filter((b) => !q || b.name.indexOf(q) >= 0);
   const counts = {};
   CAT.products.forEach((p) => { if (p.brandId) counts[p.brandId] = (counts[p.brandId] || 0) + 1; });
-  $('bcount').textContent = list.length + ' شركة من ' + (CAT.brands || []).length;
-  $('blist').innerHTML = list.map((b) => {
+  const pendB = PEND.brands.filter((i) => !q || String((i.payload || {}).name || '').indexOf(q) >= 0);
+  $('bcount').textContent = list.length + ' شركة من ' + (CAT.brands || []).length + (PEND.brands.length ? ' • ' + PEND.brands.length + ' مستني الرفع' : '');
+  const pendBHtml = pendB.map((i) => {
+    const b = i.payload || {};
+    const why = i.state === 'failed' ? ('مش اترفعت: ' + (i.lastError || 'خطأ')) : 'مش مرفوعة';
+    return '<div class="item pend">' +
+      '<div class="thumb">' + (i.image ? '<img src="' + esc(i.image) + '" alt="">' : 'بدون لوجو') + '</div>' +
+      '<div class="t"><b>' + esc(b.name || '') + '</b><span>' + (b.desc ? esc(String(b.desc).slice(0, 60)) + ' • ' : '') + '<span class="pill badge-off">' + esc(why) + '</span></span></div>' +
+      '<div class="acts"><button class="danger" data-qdelb="' + esc(i.key) + '">مسح</button></div></div>';
+  }).join('');
+  $('blist').innerHTML = pendBHtml + (list.map((b) => {
     const n = counts[b.id] || 0;
     return '<div class="item">' +
       '<div class="thumb">' + (b.logo ? '<img src="' + esc(imgSrc(b.logo)) + '" alt="" loading="lazy">' : 'بدون لوجو') + '</div>' +
       '<div class="t"><b>' + esc(b.name) + '</b><span>' + n + ' صنف' + (b.desc ? ' • ' + esc(b.desc.slice(0, 60)) : '') + '</span></div>' +
       '<div class="acts"><input type="checkbox" class="pick" data-pickb="' + esc(b.id) + '" aria-label="اختار"><button class="ghost" data-bed="' + esc(b.id) + '">تعديل</button><button class="danger" data-bdel="' + esc(b.id) + '">مسح</button></div></div>';
-  }).join('') || '<div class="muted">مفيش شركات لسه. اضغط «+ شركة جديدة».</div>';
+  }).join('') || (pendB.length ? '' : '<div class="muted">مفيش شركات لسه. اضغط «+ شركة جديدة».</div>'));
+  $('blist').querySelectorAll('[data-qdelb]').forEach((b) => {
+    b.onclick = async () => {
+      if (!confirm('تمسح الشركة دي من الموبايل؟ (لسه مش اترفعت على السيرفر)')) return;
+      await OmdaOffline.remove(b.getAttribute('data-qdelb'));
+      await refreshPending();
+    };
+  });
   if (typeof refreshBulk === 'function') refreshBulk();
 }
 
@@ -680,17 +802,29 @@ $('b_logo').addEventListener('change', async () => {
 async function saveBrand() {
   const name = $('b_name').value.trim();
   if (!name) return msg($('bMsg'), 'اكتب اسم الشركة');
-  const dup = (CAT.brands || []).find((b) => b.name === name && (!brandEditing || b.id !== brandEditing.id));
+  const dup = (CAT.brands || []).concat(PEND.brands.map((i) => i.payload || {})).find((b) => b.name === name && (!brandEditing || b.id !== brandEditing.id));
   if (dup) return msg($('bMsg'), 'في شركة بالاسم ده بالفعل');
   const body = { brand: { id: brandEditing ? brandEditing.id : undefined, name: name, desc: $('b_desc').value.trim() } };
   if (pendingLogo) body.logo = pendingLogo;
   $('bsaveBtn').disabled = true;
+  if (OmdaOffline.isOffline()) {
+    if (brandEditing) { msg($('bMsg'), 'تعديل شركة قديمة محتاج نت. جرّب لما النت يرجع.'); $('bsaveBtn').disabled = false; return; }
+    try { await queueBrand(name, body.brand.desc, pendingLogo); }
+    catch (e) { msg($('bMsg'), 'مش قادر أحفظها على الموبايل: ' + (e.message || '')); }
+    $('bsaveBtn').disabled = false;
+    return;
+  }
   try {
     await api('/api/admin/brand', { method: 'POST', body: JSON.stringify(body) });
     $('bdlg').close();
     await loadCatalog();
     renderBrands();
-  } catch (e) { msg($('bMsg'), e.message || 'مشكلة في الحفظ'); }
+  } catch (e) {
+    if (!brandEditing && OmdaOffline.isNetError(e)) {
+      try { await queueBrand(name, body.brand.desc, pendingLogo); }
+      catch (e2) { msg($('bMsg'), 'مش قادر أحفظها على الموبايل: ' + (e2.message || '')); }
+    } else msg($('bMsg'), e.message || 'مشكلة في الحفظ');
+  }
   finally { $('bsaveBtn').disabled = false; }
 }
 
@@ -754,8 +888,21 @@ $('f_name').addEventListener('input', () => {
 function renderProducts() {
   const q = ($('q').value || '').trim();
   const list = CAT.products.filter((p) => !q || (p.name + ' ' + (p.company || '') + ' ' + (p.category || '')).indexOf(q) >= 0);
-  $('pcount').textContent = list.length + ' من ' + CAT.products.length + ' منتج';
-  $('plist').innerHTML = list.map((p) => {
+  const pend = PEND.products.filter((i) => {
+    const p = i.payload || {};
+    return !q || ((p.name || '') + ' ' + (p.company || '') + ' ' + (p.category || '')).indexOf(q) >= 0;
+  });
+  $('pcount').textContent = list.length + ' من ' + CAT.products.length + ' منتج' + (PEND.products.length ? ' • ' + PEND.products.length + ' مستني الرفع' : '');
+  const pendHtml = pend.map((i) => {
+    const p = i.payload || {};
+    const price = (typeof p.price === 'number') ? money(p.price) : 'السعر عند الطلب';
+    const why = i.state === 'failed' ? ('مش اترفع: ' + (i.lastError || 'خطأ')) : 'مش مرفوع';
+    return '<div class="item pend">' +
+      '<div class="thumb">' + (i.image ? '<img src="' + esc(i.image) + '" alt="">' : (p.image ? '<img src="' + esc(imgSrc(p.image)) + '" alt="">' : 'بدون صورة')) + '</div>' +
+      '<div class="t"><b>' + esc(p.name || '') + '</b><span>' + esc(p.category || '') + (p.size ? ' • ' + esc(p.size) : '') + ' • ' + price + ' <span class="pill badge-off">' + esc(why) + '</span></span></div>' +
+      '<div class="acts"><button class="danger" data-qdel="' + esc(i.key) + '">مسح</button></div></div>';
+  }).join('');
+  $('plist').innerHTML = pendHtml + (list.map((p) => {
     const price = (typeof p.price === 'number') ? money(p.price) + (p.priceSuggested ? ' <span class="pill badge-low">سعر مقترح</span>' : '') : 'السعر عند الطلب';
     let stock = '';
     if (typeof p.stock === 'number') {
@@ -767,7 +914,14 @@ function renderProducts() {
       '<div class="thumb">' + (p.image ? '<img src="' + esc(imgSrc(p.image)) + '" alt="" loading="lazy">' : 'بدون صورة') + '</div>' +
       '<div class="t"><b>' + esc(p.name) + '</b><span>' + esc(catLabel(p)) + (p.size ? ' • ' + esc(p.size) : '') + ' • ' + price + ' ' + stock + '</span></div>' +
       '<div class="acts"><input type="checkbox" class="pick" data-pick="' + esc(p.id) + '" aria-label="اختار">' + (p.priceSuggested ? '<button class="ghost" data-approve="' + esc(p.id) + '">موافقة</button> ' : '') + '<button class="ghost" data-edit="' + esc(p.id) + '">تعديل</button>' + '<button class="danger" data-pdel="' + esc(p.id) + '">مسح</button></div></div>';
-  }).join('') || '<div class="muted">مفيش منتجات لسه.</div>';
+  }).join('') || (pend.length ? '' : '<div class="muted">مفيش منتجات لسه.</div>'));
+  $('plist').querySelectorAll('[data-qdel]').forEach((b) => {
+    b.onclick = async () => {
+      if (!confirm('تمسح المنتج ده من الموبايل؟ (لسه مش اترفع على السيرفر)')) return;
+      await OmdaOffline.remove(b.getAttribute('data-qdel'));
+      await refreshPending();
+    };
+  });
   if (typeof refreshBulk === 'function') refreshBulk();
 }
 
@@ -856,13 +1010,25 @@ async function save() {
   p.units = uu;
   $('saveBtn').disabled = true;
   msg($('formMsg'), 'بيتحفظ...', 'ok');
+  const body = { product: p };
+  if (pendingImage) body.image = pendingImage;
+  if (OmdaOffline.isOffline()) {
+    if (editing) { msg($('formMsg'), 'تعديل منتج قديم محتاج نت. جرّب لما النت يرجع.'); $('saveBtn').disabled = false; return; }
+    try { await queueProduct(p, pendingImage); }
+    catch (e) { msg($('formMsg'), 'مش قادر أحفظه على الموبايل: ' + (e.message || '')); }
+    $('saveBtn').disabled = false;
+    return;
+  }
   try {
-    const body = { product: p };
-    if (pendingImage) body.image = pendingImage;
     await api('/api/admin/product', { method: 'POST', headers: {'content-type':'application/json'}, body: JSON.stringify(body) });
     $('dlg').close();
     await loadCatalog();
-  } catch (e) { msg($('formMsg'), e.message); }
+  } catch (e) {
+    if (!editing && OmdaOffline.isNetError(e)) {
+      try { await queueProduct(p, pendingImage); }
+      catch (e2) { msg($('formMsg'), 'مش قادر أحفظه على الموبايل: ' + (e2.message || '')); }
+    } else msg($('formMsg'), e.message);
+  }
   finally { $('saveBtn').disabled = false; }
 }
 
@@ -1379,6 +1545,11 @@ $('f_img').onchange = async (e) => {
   } catch (err) { msg($('formMsg'), err.message); }
 };
 
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', function () {
+    navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(function () {});
+  });
+}
 boot();
 
 /* ===== delivery settings ===== */
