@@ -1,11 +1,18 @@
 // omda-store — Cloudflare Pages advanced-mode worker
 // GET  /api/products            catalogue (KV, falls back to /products.json)
 // GET  /api/announcement        banner
-// GET  /api/session             {ok:bool}
-// POST /api/login               {code} -> cookie (code stored hashed in KV as admin:code)
-// POST /api/setup               {code} -> first-run only, sets the code
-// POST /api/admin/code          {old, code} -> change code
+// GET  /api/session             {ok, needsSetup, user}
+// GET  /api/me                  current user + role
+// POST /api/login               {username, password} -> session cookie (PBKDF2, 30 days)
+// POST /api/setup               {code, username, password} -> first admin only;
+//                               code must match the old panel code (KV admin:code) or SETUP_CODE
+// POST /api/password            {old, password} -> change your own password
 // POST /api/logout
+// GET  /api/admin/users         staff list (admin)
+// POST /api/admin/users         create staff (admin) -> {tempPassword}
+// POST /api/admin/user          role / disable / reset password (admin)
+// GET  /api/admin/audit         activity log (admin)
+// POST /api/admin/migrate       move the old KV data into D1 (admin)
 // POST /api/admin/product       {product, image?}   (create/update)
 // DELETE /api/admin/product?id=
 // POST /api/admin/category      {name} | {name, remove:true}
@@ -85,7 +92,6 @@ async function pbkdf2(code, saltHex, iter) {
 async function getCatalog(env, request, opts) {
   if (dbOf(env)) {
     try {
-      await d1AutoMigrate(env);
       return normalizeCatalog(await d1Catalog(env, !!(opts && opts.admin)));
     } catch (e) {
       /* if the database hiccups, serve the last KV copy rather than an empty shop */
@@ -581,60 +587,108 @@ function tempPassword() {
   return s;
 }
 
-/* one-time copy of whatever the old KV version held (shop info, delivery, announcement,
-   orders). Runs on the first catalogue read after the upgrade, so nothing the shop had
-   is lost when the database takes over. Guarded by a settings row and a warm flag. */
-let KV_MIGRATED = false;
-async function d1AutoMigrate(env) {
-  const db = dbOf(env);
-  if (!db || KV_MIGRATED) return false;
+/* ---- one-time move of the old KV data into the database ----
+   Runs as an explicit step (first-admin setup, or POST /api/admin/migrate), never on a
+   page load, and only records itself as done when every part succeeded. */
+async function legacyCodeOk(env, code) {
+  const c = String(code || '');
+  if (!c) return false;
   try {
-    const flag = await db.prepare("SELECT v FROM settings WHERE k = 'kv_migrated'").first();
-    if (flag) { KV_MIGRATED = true; return false; }
-    const rawCat = await env.OMDA.get(CATALOG_KEY);
-    if (rawCat) {
+    const raw = await env.OMDA.get('admin:code');
+    if (raw) {
+      const r = JSON.parse(raw);
+      if (r && r.hash && r.salt) {
+        const h = await pbkdf2(c, r.salt, r.iter || PBKDF2_ITER);
+        return same(h, r.hash);
+      }
+    }
+  } catch (e) { /* fall through to the environment secret */ }
+  if (env.SETUP_CODE) return same(c, String(env.SETUP_CODE));
+  return false;
+}
+
+async function d1Migrate(env, force) {
+  const db = dbOf(env);
+  const out = { products: 0, categories: 0, brands: 0, orders: 0, settings: 0, shop: false, errors: [], skipped: '' };
+  if (!db) { out.errors.push('no-database'); return out; }
+  const have = await db.prepare('SELECT COUNT(*) AS n FROM products').first();
+  const haveProducts = Number((have && have.n) || 0);
+  const rawCat = await env.OMDA.get(CATALOG_KEY);
+  if (!rawCat) {
+    out.skipped = 'no-kv-catalog';
+  } else if (haveProducts && !force) {
+    out.skipped = 'database-already-has-products';
+  } else {
+    let kvcat = null;
+    try {
+      kvcat = JSON.parse(rawCat);
+    } catch (e) {
+      out.errors.push('catalog-json');
+    }
+    if (kvcat) {
       try {
-        const cat = normalizeCatalog(JSON.parse(rawCat));
+        const cat = normalizeCatalog(kvcat);
         cat.updated = nowIso();
         await d1CatalogWrite(env, cat);
-      } catch (e) { /* keep going: settings still matter */ }
+        out.products = (cat.products || []).length;
+        out.categories = (cat.categories || []).length;
+        out.brands = (cat.brands || []).length;
+        out.shop = !!(cat.shop && Object.keys(cat.shop).length);
+      } catch (e) {
+        out.errors.push('catalog-write:' + String((e && e.message) || e).slice(0, 80));
+      }
     }
-    const pairs = [['delivery', DELIVERY_KEY], ['announcement', ANN_KEY]];
-    for (const pair of pairs) {
+  }
+  const pairs = [['delivery', DELIVERY_KEY], ['announcement', ANN_KEY]];
+  for (const pair of pairs) {
+    try {
       const raw = await env.OMDA.get(pair[1]);
       if (!raw) continue;
-      try {
-        const v = JSON.parse(raw);
-        if (v) await settingSet(env, pair[0], v);
-      } catch (e) { /* ignore a broken setting */ }
+      const v = JSON.parse(raw);
+      if (!v) continue;
+      await settingSet(env, pair[0], v);
+      out.settings++;
+    } catch (e) {
+      out.errors.push('setting-' + pair[0]);
     }
-    let idx = [];
-    try {
-      const rawIdx = await env.OMDA.get(ORDERS_KEY);
-      if (rawIdx) idx = JSON.parse(rawIdx) || [];
-    } catch (e) { idx = []; }
-    if (!Array.isArray(idx) || !idx.length) {
-      try {
-        const ls = await env.OMDA.list({ prefix: 'order:', limit: 500 });
-        idx = ((ls && ls.keys) || []).map((k) => String((k && k.name) || '').replace(/^order:/, '')).filter(Boolean);
-      } catch (e) { idx = []; }
-    }
-    for (const no of (Array.isArray(idx) ? idx : []).slice(0, 500)) {
-      const exists = await db.prepare('SELECT no FROM orders WHERE no = ?').bind(String(no)).first();
-      if (exists) continue;
-      let o = null;
-      try {
-        const raw = await env.OMDA.get('order:' + no);
-        o = raw ? JSON.parse(raw) : null;
-      } catch (e) { o = null; }
-      if (o) await d1OrderInsert(env, o, '');
-    }
-    await settingSet(env, 'kv_migrated', { at: nowIso() });
-    KV_MIGRATED = true;
-    return true;
-  } catch (e) {
-    return false;
   }
+  let idx = [];
+  try {
+    const rawIdx = await env.OMDA.get(ORDERS_KEY);
+    if (rawIdx) idx = JSON.parse(rawIdx) || [];
+  } catch (e) {
+    idx = [];
+  }
+  if (!Array.isArray(idx) || !idx.length) {
+    try {
+      const ls = await env.OMDA.list({ prefix: 'order:', limit: 500 });
+      idx = ((ls && ls.keys) || []).map((k) => String((k && k.name) || '').replace(/^order:/, '')).filter(Boolean);
+    } catch (e) {
+      out.errors.push('order-list');
+      idx = [];
+    }
+  }
+  for (const no of (Array.isArray(idx) ? idx : []).slice(0, 500)) {
+    try {
+      const exists = await db.prepare('SELECT no FROM orders WHERE no = ?').bind(String(no)).first();
+      if (exists && !force) continue;
+      const raw = await env.OMDA.get('order:' + no);
+      const o = raw ? JSON.parse(raw) : null;
+      if (!o) continue;
+      if (exists) {
+        await db.prepare('DELETE FROM order_items WHERE no = ?').bind(String(no)).run();
+        await db.prepare('DELETE FROM orders WHERE no = ?').bind(String(no)).run();
+      }
+      await d1OrderInsert(env, o, '');
+      out.orders++;
+    } catch (e) {
+      out.errors.push('order:' + String(no));
+    }
+  }
+  if (!out.errors.length) {
+    await settingSet(env, 'kv_migrated', { at: nowIso(), counts: out });
+  }
+  return out;
 }
 
 const b64ToBytes = (b64) => {
@@ -1436,6 +1490,10 @@ export default {
         const n = await db.prepare('SELECT COUNT(*) AS n FROM users').first();
         if (n && Number(n.n) > 0) return json({ ok: false, error: 'فيه حساب مدير بالفعل' }, 409);
         const body = await request.json().catch(() => ({}));
+        if (!(await legacyCodeOk(env, body.code))) {
+          await bumpRate(env, 's:' + ip);
+          return json({ ok: false, error: 'محتاج كود الدخول القديم بتاع اللوحة عشان تعمل أول حساب' }, 401);
+        }
         const username = String(body.username || 'admin').trim().toLowerCase().slice(0, 60) || 'admin';
         const password = String(body.password || '');
         const name = String(body.name || 'مدير المحل').slice(0, 60);
@@ -1444,7 +1502,10 @@ export default {
         const user = await createUser(env, { username: username, password: password, name: name, role: 'admin' }, null);
         const sess = await startSession(env, user, request, true);
         await audit(env, { id: user.id, username: user.username }, 'setup', 'user', user.id, '');
-        return json({ ok: true, user: publicUser(user) }, 200, { 'set-cookie': sess.cookie });
+        let migrated = null;
+        try { migrated = await d1Migrate(env, false); } catch (e) { migrated = { errors: ['migrate-failed'] }; }
+        try { await env.OMDA.delete('admin:code'); } catch (e) { /* the account is what matters */ }
+        return json({ ok: true, user: publicUser(user), migrated: migrated }, 200, { 'set-cookie': sess.cookie });
       }
 
       if (path === '/api/login' && method === 'POST') {
@@ -2221,60 +2282,9 @@ export default {
 
         if (path === '/api/admin/migrate' && method === 'POST') {
           const body = await request.json().catch(() => ({}));
-          const force = !!body.force;
-          const out = { products: 0, brands: 0, categories: 0, orders: 0, settings: 0, note: '' };
-          const curP = await db.prepare('SELECT COUNT(*) AS n FROM products').first();
-          const haveProducts = Number((curP && curP.n) || 0);
-          const rawCat = await env.OMDA.get(CATALOG_KEY);
-          if (rawCat && (force || !haveProducts)) {
-            let kvcat = null;
-            try { kvcat = JSON.parse(rawCat); } catch (e) { kvcat = null; }
-            if (kvcat) {
-              const cat = normalizeCatalog(kvcat);
-              cat.updated = nowIso();
-              await d1CatalogWrite(env, cat);
-              out.products = (cat.products || []).length;
-              out.brands = (cat.brands || []).length;
-              out.categories = (cat.categories || []).length;
-            }
-          } else if (!rawCat) {
-            out.note = 'مفيش كتالوج قديم في KV';
-          } else {
-            out.note = 'قاعدة البيانات فيها منتجات بالفعل — استخدم force لو عايز تنقل تاني';
-          }
-          const settingsMap = [['delivery', DELIVERY_KEY], ['announcement', ANN_KEY]];
-          for (const pair of settingsMap) {
-            const raw = await env.OMDA.get(pair[1]);
-            if (!raw) continue;
-            let v = null;
-            try { v = JSON.parse(raw); } catch (e) { v = null; }
-            if (!v) continue;
-            const already = await settingGet(env, pair[0], null);
-            if (already && !force) continue;
-            await settingSet(env, pair[0], v);
-            out.settings++;
-          }
-          let idx = await readJson(env, ORDERS_KEY, []);
-          if (!Array.isArray(idx) || !idx.length) {
-            try {
-              const ls = await env.OMDA.list({ prefix: 'order:', limit: 500 });
-              idx = ((ls && ls.keys) || []).map((k) => String((k && k.name) || '').replace(/^order:/, '')).filter(Boolean);
-            } catch (e) { idx = []; }
-          }
-          for (const no of (Array.isArray(idx) ? idx : []).slice(0, 500)) {
-            const exists = await db.prepare('SELECT no FROM orders WHERE no = ?').bind(String(no)).first();
-            if (exists && !force) continue;
-            const o = await readJson(env, 'order:' + no, null);
-            if (!o) continue;
-            if (exists) {
-              await db.prepare('DELETE FROM order_items WHERE no = ?').bind(String(no)).run();
-              await db.prepare('DELETE FROM orders WHERE no = ?').bind(String(no)).run();
-            }
-            await d1OrderInsert(env, o, '');
-            out.orders++;
-          }
-          await audit(env, me, 'migrate.kv', 'system', '', JSON.stringify(out));
-          return json({ ok: true, migrated: out });
+          const res = await d1Migrate(env, !!body.force);
+          await audit(env, me, 'migrate.kv', 'system', '', JSON.stringify(res).slice(0, 280));
+          return json({ ok: res.errors.length === 0, migrated: res });
         }
 
         return json({ ok: false, error: 'مش معروف' }, 404);
