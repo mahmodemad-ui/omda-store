@@ -7,7 +7,13 @@
 <meta name="robots" content="noindex">
 <title>محل العمدة للمنظفات · نظافة ونضارة</title>
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
+<link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png">
+<meta name="application-name" content="محل العمدة للمنظفات">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="العمدة">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="stylesheet" href="s0.css?v=10">
 </head>
 <body>
@@ -68,5 +74,12 @@
 <div class="toast" id="toast"><div id="toastT"></div></div>
 
 <script src="a1.js?v=10" defer></script><script src="a2.js?v=10" defer></script><script src="a3.js?v=10" defer></script><script src="a4.js?v=10" defer></script><script src="a5.js?v=10" defer></script><script src="a6.js?v=10" defer></script><script src="a7.js?v=10" defer></script><script src="a8.js?v=10" defer></script><script src="a9.js?v=10" defer></script>
+<script>
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', function () {
+    navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(function () {});
+  });
+}
+</script>
 </body>
 </html>
