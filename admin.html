@@ -1441,7 +1441,8 @@ $('delGo').onclick = async () => {
   const word = $('delWord').value.trim();
   if (word !== 'مسح') { msg($('delDMsg'), 'اكتب «مسح» بالظبط'); return; }
   if (!DEL_SCOPE) { msg($('delDMsg'), 'مفيش حاجة محددة'); return; }
-  if (!BD_HASH) { msg($('delDMsg'), 'حدّث الصفحة وجرّب تاني'); return; }
+  if (!BD_HASH) { await bdRev(); }
+  if (!BD_HASH) { msg($('delDMsg'), 'مش قادر أجيب حالة الكتالوج — حدّث الصفحة وجرّب تاني'); return; }
   $('delGo').disabled = true;
   const scopes = Array.isArray(DEL_SCOPE) ? DEL_SCOPE : [DEL_SCOPE];
   const tot = { products: 0, brands: 0, categories: 0 };
