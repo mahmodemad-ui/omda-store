@@ -31,6 +31,12 @@ const DELIVERY_KEY = 'delivery';
 const ORDERS_KEY = 'orders:index';
 const COUNTER_KEY = 'counter:order';
 const STOCKLOG_KEY = 'stocklog';
+/* automatic weekly copy: the archive lives in KV (separate from the D1 database) */
+const AB_META = 'abmeta';
+const AB_DAYS = 7;
+const AB_KEEP = 8;
+const AB_MAX = 12000000;
+const AB_LOCK = 'ablock';
 const STATUSES = ['جديد', 'مؤكد', 'جاهز للاستلام', 'تم التسليم', 'ملغي'];
 
 async function readJson(env, key, fallback) {
@@ -606,6 +612,7 @@ function requiredRole(path, method) {
   if (path === '/api/admin/audit') return 'admin';
   if (path === '/api/admin/migrate') return 'admin';
   if (path === '/api/admin/backup' || path === '/api/admin/delete' || path === '/api/admin/restore' || path === '/api/admin/trash') return 'admin';
+  if (path === '/api/admin/backups' || path === '/api/admin/backup-auto') return 'admin';
   if (path === '/api/admin/price-approve') return 'admin';
   if (path === '/api/admin/orders' || path === '/api/admin/order' || path === '/api/admin/stock') return 'cashier';
   return 'manager';
@@ -824,6 +831,13 @@ function bdScope(cat, scope) {
   const out = { type: scope && scope.type, products: [], brands: [], categories: [], catImages: {}, media: [] };
   const addMedia = (p) => { const id = bdImgId(p); if (id && out.media.indexOf(id) < 0) out.media.push(id); };
   if (!scope || !scope.type) return out;
+  if (scope.type === 'full') {
+    (cat.products || []).forEach((p, i) => { out.products.push({ index: i, product: p }); addMedia(p.image); });
+    (cat.brands || []).forEach((b, i) => { out.brands.push({ index: i, brand: b }); addMedia(b.logo); });
+    out.categories = (cat.categories || []).slice();
+    Object.keys(cat.catImages || {}).forEach((k) => { out.catImages[k] = cat.catImages[k]; addMedia(cat.catImages[k]); });
+    return out;
+  }
   if (scope.type === 'products') {
     const ids = scope.all ? null : (Array.isArray(scope.ids) ? scope.ids.map(String) : []);
     (cat.products || []).forEach((p, i) => {
@@ -941,9 +955,13 @@ function bdValidBackup(b) {
   if (!b || typeof b !== 'object') return { ok: false, error: 'الملف مش نسخة احتياطية' };
   if (Number(b.v) !== BD_VER) return { ok: false, error: 'نسخة احتياطية بإصدار مختلف' };
   if (!b.items || !Array.isArray(b.items.products)) return { ok: false, error: 'الملف ناقص' };
+  /* a data-only copy carries no image bytes on purpose; an image that was already
+     missing when the copy was taken is recorded and must not block the restore */
+  if (b.imagesIncluded === false) return { ok: true };
   const withImg = b.items.products.filter((x) => x && x.product && bdImgId(x.product.image)).length;
   const haveMedia = Object.keys(b.media || {}).length;
-  if (withImg > haveMedia) return { ok: false, error: 'النسخة فيها ' + withImg + ' صورة و' + haveMedia + ' بس متخزنة — مش هينفع ترجّع زي ما كانت' };
+  const missing = Array.isArray(b.missingMedia) ? b.missingMedia.length : 0;
+  if (withImg - missing > haveMedia) return { ok: false, error: 'النسخة فيها ' + withImg + ' صورة و' + haveMedia + ' بس متخزنة — مش هينفع ترجّع زي ما كانت' };
   return { ok: true };
 }
 /* ===== BD_CORE end ===== */
@@ -1024,21 +1042,198 @@ async function bdRestoreOrders(env, orders) {
   return back;
 }
 
-async function bdBuildArchive(env, cat, scope, hash) {
+
+/* ===== full shop snapshot: settings and staff accounts (never a password hash) ===== */
+const AB_SETTING_KEYS = ['delivery', 'announcement', 'catalog_meta'];
+
+async function bdLoadSettings(env) {
+  const db = dbOf(env);
+  const out = {};
+  if (db) {
+    const rows = await db.prepare('SELECT k, v FROM settings').all();
+    for (const r of (rows && rows.results) || []) {
+      if (r && r.k) out[String(r.k)] = String(r.v == null ? '' : r.v);
+    }
+    return out;
+  }
+  for (const k of AB_SETTING_KEYS) {
+    const raw = await env.OMDA.get('setting:' + k);
+    if (raw) out[k] = raw;
+  }
+  return out;
+}
+
+/* staff accounts as the panel shows them: no pass_hash, no pass_salt */
+async function bdLoadUsers(env) {
+  const db = dbOf(env);
+  if (!db) return [];
+  const rows = await db.prepare('SELECT id, username, name, phone, role, active, must_change, created_at FROM users ORDER BY created_at').all();
+  return ((rows && rows.results) || []).map((r) => ({
+    id: r.id, username: r.username, name: r.name || '', phone: r.phone || '',
+    role: r.role || 'staff', active: Number(r.active) ? 1 : 0,
+    mustChange: Number(r.must_change) ? 1 : 0, createdAt: r.created_at,
+  }));
+}
+
+/* only fills settings the live shop does not have, so an old copy never rewrites today's config */
+async function bdRestoreSettings(env, settings) {
+  if (!settings || typeof settings !== 'object') return 0;
+  let back = 0;
+  for (const k of Object.keys(settings)) {
+    if (!/^[a-z_]{1,40}$/.test(k)) continue;
+    const v = settings[k];
+    if (typeof v !== 'string' || !v) continue;
+    const has = await settingGet(env, k, null);
+    if (has !== null && typeof has !== 'undefined') continue;
+    let parsed = null;
+    try { parsed = JSON.parse(v); } catch (e) { continue; }
+    await settingSet(env, k, parsed);
+    back++;
+  }
+  return back;
+}
+
+/* accounts come back without a password: they can log in again only after the admin resets one */
+async function bdRestoreUsers(env, users) {
+  const db = dbOf(env);
+  if (!db || !Array.isArray(users)) return 0;
+  let back = 0;
+  for (const u of users.slice(0, 200)) {
+    if (!u || typeof u !== 'object') continue;
+    const id = String(u.id || '').slice(0, 60);
+    const un = String(u.username || '').toLowerCase().slice(0, 60);
+    if (!id || !un) continue;
+    const has = await db.prepare('SELECT id FROM users WHERE id = ? OR username = ? COLLATE NOCASE').bind(id, un).first();
+    if (has) continue;
+    const role = ROLE_RANK[u.role] === undefined || u.role === 'customer' ? 'staff' : u.role;
+    await db.prepare(
+      'INSERT INTO users (id, username, name, phone, role, pass_hash, pass_salt, iter, active, must_change, created_at, created_by) ' +
+      'VALUES (?,?,?,?,?,?,?,?,?,?,?,?)'
+    ).bind(id, un, String(u.name || '').slice(0, 60), String(u.phone || '').slice(0, 30), role,
+      '', '', PBKDF2_ITER, Number(u.active) ? 1 : 0, 1, String(u.createdAt || nowIso()), 'restore').run();
+    back++;
+  }
+  return back;
+}
+
+/* ===== the weekly copy that runs on its own ===== */
+async function abMeta(env) {
+  let m = null;
+  try { m = JSON.parse((await env.OMDA.get(AB_META)) || 'null'); } catch (e) { m = null; }
+  return m && typeof m === 'object' ? m : {};
+}
+
+function abNextAt(meta) {
+  const last = meta && meta.lastAt ? Date.parse(meta.lastAt) : 0;
+  if (!last) return nowIso();
+  return new Date(last + AB_DAYS * 86400000).toISOString();
+}
+
+function abDue(meta) {
+  const last = meta && meta.lastAt ? Date.parse(meta.lastAt) : 0;
+  if (!last) return true;
+  return (Date.now() - last) >= (AB_DAYS * 86400000) - 3600000;
+}
+
+async function abRun(env, me, force) {
+  const meta = await abMeta(env);
+  if (!force && !abDue(meta)) {
+    return { ok: true, skipped: true, lastAt: meta.lastAt || '', counts: meta.lastCounts || {}, nextAt: abNextAt(meta) };
+  }
+  let lock = null;
+  try { lock = await env.OMDA.get(AB_LOCK); } catch (e) { lock = null; }
+  if (lock) {
+    return { ok: true, skipped: true, busy: true, lastAt: meta.lastAt || '', counts: meta.lastCounts || {}, nextAt: abNextAt(meta) };
+  }
+  try { await env.OMDA.put(AB_LOCK, '1', { expirationTtl: 300 }); } catch (e) { /* the copy still runs */ }
+  try {
+    const cat = await getCatalog(env, new Request('https://omda-store.pages.dev/'), { admin: true });
+    const hash = await bdHash(cat);
+    let built = await bdBuildArchive(env, cat, { type: 'full' }, hash, { media: true });
+    let droppedImages = false;
+    if (built.error || JSON.stringify((built && built.archive) || {}).length > AB_MAX) {
+      const slim = await bdBuildArchive(env, cat, { type: 'full' }, hash, { media: false });
+      if (!slim.error) { built = slim; droppedImages = true; }
+    }
+    if (built.error) {
+      meta.lastError = String(built.error).slice(0, 200);
+      meta.lastTryAt = nowIso();
+      try { await env.OMDA.put(AB_META, JSON.stringify(meta)); } catch (e) { /* ignore */ }
+      return { ok: false, error: built.error, lastAt: meta.lastAt || '', nextAt: abNextAt(meta) };
+    }
+    const archive = built.archive;
+    if (droppedImages) { archive.imagesIncluded = false; archive.counts.media = 0; }
+    const id = bdNewBatch();
+    const payload = JSON.stringify(archive);
+    await env.OMDA.put('autobk:' + id, payload);
+    const stored = await env.OMDA.get('autobk:' + id);
+    if (!stored) {
+      meta.lastError = 'النسخة التلقائية ما اتخزنتش';
+      try { await env.OMDA.put(AB_META, JSON.stringify(meta)); } catch (e) { /* ignore */ }
+      return { ok: false, error: meta.lastError, nextAt: abNextAt(meta) };
+    }
+    try {
+      const ls = await env.OMDA.list({ prefix: 'autobk:bk', limit: 100 });
+      const keys = ((ls && ls.keys) || []).map((k) => String(k.name)).sort();
+      while (keys.length > AB_KEEP) {
+        const old = keys.shift();
+        try { await env.OMDA.delete(old); } catch (e) { /* keep going */ }
+      }
+    } catch (e) { /* pruning is housekeeping, never a reason to fail the copy */ }
+    meta.lastAt = archive.at;
+    meta.lastId = id;
+    meta.lastCounts = archive.counts;
+    meta.lastSize = payload.length;
+    meta.lastError = '';
+    meta.droppedImages = droppedImages;
+    meta.runs = (meta.runs || 0) + 1;
+    try { await env.OMDA.put(AB_META, JSON.stringify(meta)); } catch (e) { /* ignore */ }
+    await audit(env, me, 'backup.auto', 'backup', id, String(payload.length));
+    return {
+      ok: true, id: id, at: meta.lastAt, counts: meta.lastCounts, size: payload.length,
+      imagesIncluded: !droppedImages, nextAt: abNextAt(meta),
+    };
+  } finally {
+    try { await env.OMDA.delete(AB_LOCK); } catch (e) { /* it expires on its own */ }
+  }
+}
+
+/* a page load is enough to catch a copy that is overdue; it never blocks the page */
+async function abMaybe(env) {
+  try {
+    const meta = await abMeta(env);
+    if (!abDue(meta)) return;
+    await abRun(env, null, false);
+  } catch (e) { /* never break a page load */ }
+}
+
+async function bdBuildArchive(env, cat, scope, hash, opts) {
+  opts = opts || {};
+  const wantMedia = opts.media !== false;
   const s = bdScope(cat, scope);
   const mediaMap = {};
-  for (const id of s.media || []) {
-    try {
-      const b64 = await env.OMDA.get('img:' + id);
-      if (b64) mediaMap[id] = b64;
-    } catch (e) { /* treat as missing */ }
+  if (wantMedia) {
+    for (const id of s.media || []) {
+      try {
+        const b64 = await env.OMDA.get('img:' + id);
+        if (b64) mediaMap[id] = b64;
+      } catch (e) { /* treat as missing */ }
+    }
   }
   const archive = bdArchive(cat, scope, mediaMap, hash);
+  if (!wantMedia) { archive.missingMedia = []; archive.imagesIncluded = false; archive.mediaSkipped = (s.media || []).length; }
   const ord = await bdLoadOrders(env);
   archive.orders = ord.orders;
   archive.counts.orders = ord.orders.length;
   if (ord.error) archive.ordersError = ord.error;
-  if (archive.missingMedia.length) {
+  if (scope && (scope.type === 'full' || opts.full)) {
+    archive.mediaMissing = (archive.missingMedia || []).length;
+    archive.settings = await bdLoadSettings(env);
+    archive.users = await bdLoadUsers(env);
+    archive.counts.settings = Object.keys(archive.settings).length;
+    archive.counts.users = archive.users.length;
+  }
+  if (wantMedia && scope && scope.type !== 'full' && archive.missingMedia.length) {
     return { error: 'فيه ' + archive.missingMedia.length + ' صورة مش موجودة في التخزين — مش هنمسح قبل ما النسخة تكتمل' };
   }
   const size = JSON.stringify(archive).length;
@@ -1366,12 +1561,16 @@ function aVoiceDraft(text) {
   return { name: name, price: price, size: size, unit: unit, category: category, raw: s.slice(0, 200) };
 }
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const path = url.pathname;
     const method = request.method;
 
     try {
+      if (ctx && (path === '/' || path === '/admin' || path === '/api/products' || path === '/api/session')) {
+        ctx.waitUntil(abMaybe(env));
+      }
+
       if (path.startsWith('/video/') && method === 'GET') {
         const vid = path.slice(7).replace(/[^a-z0-9]/gi, '');
         const buf = vid ? await env.OMDA.get('advideo:' + vid, { type: 'arrayBuffer' }) : null;
@@ -1585,6 +1784,14 @@ export default {
         return json({ ok: true, no, total, hasUnpriced });
       }
 
+      if (path === '/api/cron/backup' && (method === 'GET' || method === 'POST')) {
+        const ip = request.headers.get('cf-connecting-ip') || 'unknown';
+        const hits = await bumpRate(env, 'cb:' + ip);
+        if (hits > 20) return json({ ok: false, error: 'محاولات كتير' }, 429);
+        const r = await abRun(env, null, false);
+        return json({ ok: !!r.ok, skipped: !!r.skipped, at: r.at || '', counts: r.counts || null, error: r.error || '', nextAt: r.nextAt || '' });
+      }
+
       if (path === '/api/session' && method === 'GET') {
         const me = await meFromRequest(request, env);
         let needsSetup = false;
@@ -1641,7 +1848,7 @@ export default {
         if (fails >= 8) return json({ ok: false, error: 'محاولات كتير على الحساب ده، استنى ربع ساعة' }, 429);
         const user = await userByName(env, username);
         const hash = user ? await pbkdf2(password, user.pass_salt, user.iter || PBKDF2_ITER) : '';
-        if (!user || !user.active || !same(hash, user.pass_hash)) {
+        if (!user || !user.active || !user.pass_hash || !same(hash, user.pass_hash)) {
           await bumpRate(env, 'lu:' + username);
           await bumpRate(env, 'l:' + ip);
           await audit(env, { id: '', username: username }, 'login.fail', 'user', user ? user.id : '', '');
@@ -2195,7 +2402,7 @@ export default {
         if (path === '/api/admin/backup' && method === 'GET') {
           const id = String(url.searchParams.get('batch') || '').replace(/[^a-z0-9]/gi, '');
           if (!id) return json({ ok: false, error: 'مفيش رقم نسخة' }, 400);
-          const raw = await env.OMDA.get('trash:' + id);
+          const raw = (await env.OMDA.get('trash:' + id)) || (await env.OMDA.get('autobk:' + id));
           if (!raw) return json({ ok: false, error: 'النسخة مش موجودة أو انتهت مدتها' }, 404);
           return new Response(raw, { headers: {
             'content-type': 'application/json; charset=utf-8',
@@ -2219,6 +2426,37 @@ export default {
             out.push({ batch: id, at: a.at, scope: a.scope, counts: a.counts });
           }
           return json({ ok: true, batches: out });
+        }
+
+        if (path === '/api/admin/backups' && method === 'GET') {
+          const meta = await abMeta(env);
+          const items = [];
+          try {
+            const ls = await env.OMDA.list({ prefix: 'autobk:bk', limit: 40 });
+            for (const k of (ls.keys || [])) {
+              const id = String(k.name || '').slice(7);
+              const raw = await env.OMDA.get(k.name);
+              if (!raw) continue;
+              let a = null;
+              try { a = JSON.parse(raw); } catch (e) { a = null; }
+              if (!a) continue;
+              items.push({ batch: id, at: a.at, counts: a.counts || {}, size: raw.length, imagesIncluded: a.imagesIncluded !== false });
+            }
+          } catch (e) { /* an empty list is still an answer */ }
+          items.sort((x, y) => String(y.at).localeCompare(String(x.at)));
+          const last = meta.lastAt
+            ? { at: meta.lastAt, id: meta.lastId || '', counts: meta.lastCounts || {}, imagesIncluded: !meta.droppedImages }
+            : null;
+          return json({
+            ok: true, every: AB_DAYS, keep: AB_KEEP, last: last, nextAt: abNextAt(meta),
+            due: abDue(meta), lastError: meta.lastError || '', runs: meta.runs || 0, items: items.slice(0, 10),
+          });
+        }
+
+        if (path === '/api/admin/backup-auto' && method === 'POST') {
+          const r = await abRun(env, me, true);
+          if (!r.ok) return json({ ok: false, error: r.error || 'النسخة التلقائية فشلت' }, 500);
+          return json(r);
         }
 
         if (path === '/api/admin/delete' && method === 'POST') {
@@ -2251,7 +2489,7 @@ export default {
           let backup = body.backup;
           if (!backup && body.batch) {
             const id = String(body.batch).replace(/[^a-z0-9]/gi, '');
-            const raw = await env.OMDA.get('trash:' + id);
+            const raw = (await env.OMDA.get('trash:' + id)) || (await env.OMDA.get('autobk:' + id));
             if (!raw) return json({ ok: false, error: 'النسخة مش موجودة أو انتهت مدتها' }, 404);
             try { backup = JSON.parse(raw); } catch (e) { return json({ ok: false, error: 'النسخة تالفة' }, 400); }
           }
@@ -2262,13 +2500,27 @@ export default {
           }
           const cat = await getCatalog(env, request, { admin: true });
           const before = await bdHash(cat);
+          /* shop name, phone, address and the category tree ride inside catalog_meta */
+          let shopBack = 0;
+          try {
+            const m = backup.settings && backup.settings.catalog_meta ? JSON.parse(backup.settings.catalog_meta) : null;
+            if (m && typeof m === 'object') {
+              if (m.shop && typeof m.shop === 'object' && Object.keys(m.shop).length && !Object.keys(cat.shop || {}).length) { cat.shop = m.shop; shopBack = 1; }
+              if (m.catsTree && !cat.catsTree) cat.catsTree = m.catsTree;
+              if (m.catMap && !cat.catMap) cat.catMap = m.catMap;
+            }
+          } catch (e) { /* a damaged meta must not stop the catalogue restore */ }
           const back = bdApplyRestore(cat, backup);
           await putCatalog(env, cat);
           const after = await bdHash(cat);
           const ordersBack = await bdRestoreOrders(env, backup.orders);
+          const settingsBack = await bdRestoreSettings(env, backup.settings);
+          const usersBack = await bdRestoreUsers(env, backup.users);
           if (ordersBack) await audit(env, me, 'restore.orders', 'order', '', String(ordersBack));
+          if (settingsBack || usersBack || shopBack) await audit(env, me, 'restore.full', 'backup', '', 'settings ' + settingsBack + ', users ' + usersBack);
           return json({
             ok: true, restored: back, restoredOrders: ordersBack,
+            restoredSettings: settingsBack, restoredUsers: usersBack, restoredShop: shopBack,
             hashBefore: before, hashAfter: after, expected: backup.hash || '',
             identical: !!backup.hash && after === backup.hash,
           });

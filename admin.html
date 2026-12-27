@@ -278,8 +278,17 @@ dialog{position:fixed;inset:0;margin:auto}
   </section>
   <section id="tab-data" hidden>
     <div class="card">
+      <h3 style="margin:0 0 6px">النسخة التلقائية</h3>
+      <div class="muted" style="margin-bottom:10px">بتتاخد لوحدها كل أسبوع من غير ما تدوس حاجة، ومحفوظة برّه قاعدة البيانات نفسها. فيها المنتجات والأقسام والشركات والطلبات وإعدادات التوصيل والإعلان وحسابات الموظفين (من غير كلمات السر).</div>
+      <div id="abInfo" class="muted">بنحمّل...</div>
+      <div style="height:10px"></div>
+      <button class="ghost" id="abNow" style="width:100%">خد نسخة تلقائية دلوقتي</button>
+      <div id="abMsg" class="msg"></div>
+      <div id="abList"></div>
+    </div>
+    <div class="card">
       <h3 style="margin:0 0 6px">نسخة احتياطية</h3>
-      <div class="muted" style="margin-bottom:10px">بتاخد صورة كاملة للكتالوج والطلبات ومعاها صور المنتجات. الملف بينفع ترجّع منه في أي وقت.</div>
+      <div class="muted" style="margin-bottom:10px">بتاخد صورة كاملة للكتالوج والطلبات والإعدادات وحسابات الموظفين، ومعاها صور المنتجات. الملف بينفع ترجّع منه في أي وقت.</div>
       <button class="mint" id="bkFull" style="width:100%">نزّل نسخة كاملة</button>
       <div id="bkMsg" class="msg"></div>
     </div>
@@ -1395,6 +1404,7 @@ document.querySelectorAll('.tabs button').forEach((b) => {
     if (t === 'brands') renderBrands();
     if (t === 'orders') loadOrders();
     if (t === 'staff') loadStaff();
+    if (t === 'data') { bdRev(); bdBatches(); loadAutoBk(); }
   };
 });
 
@@ -1651,7 +1661,7 @@ $('bkFull').onclick = async () => {
     await bdRev();
     const r = await api('/api/admin/backup', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ expect: { hash: BD_HASH }, scope: { type: 'products', all: true } }),
+      body: JSON.stringify({ expect: { hash: BD_HASH }, scope: { type: 'full' } }),
     });
     const blob = new Blob([JSON.stringify(r.archive)], { type: 'application/json' });
     const a = document.createElement('a');
@@ -1701,6 +1711,61 @@ async function bdBatches() {
     }).join('');
   } catch (e) { box.innerHTML = 'مش قادرين نجيب النسخ دلوقتي'; }
 }
+
+/* ===== automatic weekly copy: what is there, and when the next one lands ===== */
+function fmtCairo(iso) {
+  if (!iso) return '';
+  try {
+    return new Intl.DateTimeFormat('ar-EG-u-nu-latn', {
+      timeZone: 'Africa/Cairo', day: '2-digit', month: '2-digit', year: 'numeric',
+      hour: '2-digit', minute: '2-digit',
+    }).format(new Date(iso));
+  } catch (e) { return String(iso).slice(0, 16).replace('T', ' '); }
+}
+
+async function loadAutoBk() {
+  const info = $('abInfo'), box = $('abList');
+  if (!info) return;
+  try {
+    const r = await api('/api/admin/backups');
+    const last = r.last || null;
+    const parts = [];
+    if (last) {
+      const c = last.counts || {};
+      parts.push('آخر نسخة: <b>' + esc(fmtCairo(last.at)) + '</b>');
+      parts.push('فيها ' + (c.products || 0) + ' منتج، ' + (c.orders || 0) + ' طلب، ' + (c.users || 0) + ' حساب، ' + (c.settings || 0) + ' إعداد' + (c.media ? '، ' + c.media + ' صورة' : ''));
+      if (last.imagesIncluded === false) parts.push('من غير صور المنتجات (الصور محفوظة لوحدها)');
+    } else {
+      parts.push('لسه مفيش نسخة تلقائية اتاخدت.');
+    }
+    parts.push(r.due ? 'الجاية: أول ما حد يفتح المتجر أو اللوحة' : 'الجاية: <b>' + esc(fmtCairo(r.nextAt)) + '</b>');
+    if (r.lastError) parts.push('آخر محاولة فشلت: ' + esc(r.lastError));
+    info.innerHTML = parts.join('<br>');
+    const items = r.items || [];
+    box.innerHTML = items.length ? items.map((b) => {
+      const c = b.counts || {};
+      return '<div class="item"><div class="t"><b>' + esc(fmtCairo(b.at)) + '</b><span>' +
+        (c.products || 0) + ' منتج، ' + (c.orders || 0) + ' طلب، ' + (c.users || 0) + ' حساب، ' + (c.settings || 0) + ' إعداد' +
+        (c.media ? '، ' + c.media + ' صورة' : '') + '</span></div>' +
+        '<div class="acts"><button class="ghost" data-bkrestore="' + esc(b.batch) + '">رجّع</button>' +
+        '<button class="ghost" data-bkdl="' + esc(b.batch) + '">نزّل</button></div></div>';
+    }).join('') : '<div class="muted">مفيش نسخ تلقائية محفوظة لسه.</div>';
+  } catch (e) {
+    info.textContent = 'مش قادرين نجيب حالة النسخ دلوقتي';
+  }
+}
+
+$('abNow').onclick = async () => {
+  const b = $('abNow');
+  b.disabled = true;
+  try {
+    const r = await api('/api/admin/backup-auto', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+    const c = r.counts || {};
+    msg($('abMsg'), 'اتاخدت نسخة: ' + (c.products || 0) + ' منتج، ' + (c.orders || 0) + ' طلب، ' + (c.users || 0) + ' حساب، ' + (c.settings || 0) + ' إعداد', 'ok');
+    loadAutoBk();
+  } catch (e) { msg($('abMsg'), e.message || 'النسخة التلقائية فشلت'); }
+  finally { b.disabled = false; }
+};
 
 document.addEventListener('click', async (e) => {
   const t = e.target;
