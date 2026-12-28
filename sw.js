@@ -1,11 +1,11 @@
-const V = 'omda-v12';
+const V = 'omda-v13';
 const SHELL = './';
 const FILES = ['./', 'index.html', 'manifest.webmanifest', 'offline.js',
-  's0.css?v=10', 's1.css?v=10', 's2.css?v=10', 's3.css?v=10',
+  's0.css?v=11', 's1.css?v=11', 's2.css?v=11', 's3.css?v=11',
   'a1.js?v=10', 'a2.js?v=10', 'a3.js?v=10', 'a4.js?v=10', 'a5.js?v=10',
   'a6.js?v=10', 'a7.js?v=10', 'a8.js?v=10', 'a9.js?v=10',
   'icon-192.png', 'icon-512.png', 'icon-maskable-192.png', 'icon-maskable-512.png',
-  'apple-touch-icon.png', 'icon.svg',
+  'apple-touch-icon.png', 'favicon.ico',
   'fonts/cairo-arabic.woff2', 'fonts/cairo-latin.woff2'];
 
 function noNet() {
